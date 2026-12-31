@@ -124,7 +124,14 @@ async fn run_registered(
 fn projection_source(position: &Value, percent: f64, time: &str) -> Value {
 	let mut body = common::body(1, "Projection body", json!([]), json!({"polonium":percent}));
 	body["observed_at"] = json!(time);
-	json!({"system_address":"42","name":"Projection public","position_ly":position,"bodies":[body],"provider":"edsm","observed_at":time})
+	json!({
+		"system_address":"42",
+		"name":"Projection public",
+		"position_ly":position,
+		"bodies":[body],
+		"provider":"edsm",
+		"observed_at":time
+	})
 }
 fn update_manifest(fixture: &common::Extract, change: impl FnOnce(&mut Value)) -> Result<Value> {
 	let path = fixture.0.join("manifest.json");
@@ -276,7 +283,14 @@ async fn restricted_stream_preserves_public_privacy_stable_identity_and_correcte
 			.any(|v| v["key"] == "polonium" && v["percent"] == 0.25),
 		"new active parser lost to newer old observation time"
 	);
-	let correction:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_catalog.position_correction_audit WHERE system_id=$1 AND new_position IS NULL AND reason='active_parser_coordinates_unknown')").bind(system_id).fetch_one(&mut admin).await?;
+	let correction: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM edda_catalog.position_correction_audit WHERE \
+		system_id=$1 AND new_position IS NULL AND \
+		reason='active_parser_coordinates_unknown')",
+	)
+	.bind(system_id)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(correction);
 	let private_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_retention.import_chunk")
 		.fetch_one(&mut admin)
@@ -359,7 +373,8 @@ async fn scoped_unknown_body_aliases_remain_recoverable_without_cross_system_mer
 	.await?;
 	edd_catalog::reconcile_extract(&mut admin, &missing.0).await?;
 	let pending: i64 = sqlx::query_scalar(
-		"SELECT count(*) FROM edda_catalog.unresolved_public_entity WHERE resolved_body_id IS NULL",
+		"SELECT count(*) FROM edda_catalog.unresolved_public_entity \
+		WHERE resolved_body_id IS NULL",
 	)
 	.fetch_one(&mut admin)
 	.await?;
@@ -383,7 +398,8 @@ async fn scoped_unknown_body_aliases_remain_recoverable_without_cross_system_mer
 	run_registered(&mut importer, &exact, &stronger).await?;
 	edd_catalog::reconcile_extract(&mut admin, &missing.0).await?;
 	let pending: i64 = sqlx::query_scalar(
-		"SELECT count(*) FROM edda_catalog.unresolved_public_entity WHERE resolved_body_id IS NULL",
+		"SELECT count(*) FROM edda_catalog.unresolved_public_entity \
+		WHERE resolved_body_id IS NULL",
 	)
 	.fetch_one(&mut admin)
 	.await?;
@@ -541,8 +557,22 @@ async fn restricted_importer_publishes_only_verified_scoped_complete_transaction
 	unknown["game_body_id"] = Value::Null;
 	unknown["provider_id"] = json!("777");
 	let systems = json!([
-		{"system_address":"42","name":"Public A","position_ly":{"x":42,"y":0,"z":0},"provider":"edsm","observed_at":"2026-01-01T00:00:00Z","bodies":[common::body(0,"Public A 0",json!([]),json!({"polonium":1.5})),common::body(1,"Public A 1",json!([{"Star":0},{"Null":999}]),json!({"polonium":0.5,"unresolved_new_material":2})),unknown]},
-		{"system_address":"43","name":"Public B","position_ly":{"x":43,"y":0,"z":0},"provider":"edsm","observed_at":"2026-01-01T00:00:00Z","bodies":[common::body(0,"Public B 0",json!([]),json!({"polonium":1}))]}
+		{
+			"system_address":"42",
+			"name":"Public A",
+			"position_ly":{"x":42,"y":0,"z":0},
+			"provider":"edsm",
+			"observed_at":"2026-01-01T00:00:00Z",
+			"bodies":[common::body(0,"Public A 0",json!([]),json!({"polonium":1.5})),common::body(1,"Public A 1",json!([{"Star":0},{"Null":999}]),json!({"polonium":0.5,"unresolved_new_material":2})),unknown]
+		},
+		{
+			"system_address":"43",
+			"name":"Public B",
+			"position_ly":{"x":43,"y":0,"z":0},
+			"provider":"edsm",
+			"observed_at":"2026-01-01T00:00:00Z",
+			"bodies":[common::body(0,"Public B 0",json!([]),json!({"polonium":1}))]
+		}
 	]);
 	let fixture =
 		common::Extract::from_systems(systems.as_array().unwrap(), "restricted-import-source")?;
@@ -550,7 +580,17 @@ async fn restricted_importer_publishes_only_verified_scoped_complete_transaction
 	edd_ingestion::register_prepared_source(&mut importer, &source).await?;
 	let queued =
 		edd_ingestion::enqueue(&mut importer, &request(42, DetailTier::BodyMaterials)).await?;
-	ensure!(sqlx::query("UPDATE edda_ingestion.work SET receipt=jsonb_build_object('payload',repeat('x',100000)) WHERE state='queued'").execute(&mut importer).await.is_err(),"queued work retained arbitrary receipt payload");
+	ensure!(
+		sqlx::query(
+			"UPDATE edda_ingestion.work \
+			SET receipt=jsonb_build_object('payload',repeat('x',100000)) \
+			WHERE state='queued'"
+		)
+		.execute(&mut importer)
+		.await
+		.is_err(),
+		"queued work retained arbitrary receipt payload"
+	);
 	let lease = edd_ingestion::claim(&mut importer, "restricted-worker", 120)
 		.await?
 		.unwrap();
@@ -595,8 +635,25 @@ async fn restricted_importer_publishes_only_verified_scoped_complete_transaction
 		apply(&mut tx, &token, line, DetailTier::BodyMaterials).await?;
 	}
 	let receipt = finalize(&mut tx, &token, metadata["output_sha256"].as_str().unwrap()).await?;
-	sqlx::query("UPDATE edda_ingestion.work SET state='complete',receipt=$2,worker_id=NULL,lease_until=NULL WHERE id=$1").bind(&lease.job_id).bind(&receipt).execute(&mut *tx).await?;
-	sqlx::query("UPDATE edda_ingestion.attempt SET state='complete',checkpoint=$3,finished_at=clock_timestamp() WHERE job_id=$1 AND fence=$2").bind(&lease.job_id).bind(lease.fence).bind(&receipt).execute(&mut *tx).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.work \
+		SET state='complete',receipt=$2,worker_id=NULL,lease_until=NULL \
+		WHERE id=$1",
+	)
+	.bind(&lease.job_id)
+	.bind(&receipt)
+	.execute(&mut *tx)
+	.await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.attempt \
+		SET state='complete',checkpoint=$3,finished_at=clock_timestamp() \
+		WHERE job_id=$1 AND fence=$2",
+	)
+	.bind(&lease.job_id)
+	.bind(lease.fence)
+	.bind(&receipt)
+	.execute(&mut *tx)
+	.await?;
 	let early_error = sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
 		.execute(&mut *tx)
 		.await
@@ -696,7 +753,14 @@ async fn restricted_importer_publishes_only_verified_scoped_complete_transaction
 		.fetch_one(&mut importer)
 		.await?;
 	ensure!(count == 1, "out-of-job source identities were imported");
-	let empty:i64=sqlx::query_scalar("SELECT (SELECT count(*) FROM edda_retention.import_session)+(SELECT count(*) FROM edda_retention.import_chunk)+(SELECT count(*) FROM edda_retention.import_tree_node)+(SELECT count(*) FROM edda_retention.import_tree_edge)").fetch_one(&mut admin).await?;
+	let empty: i64 = sqlx::query_scalar(
+		"SELECT (SELECT count(*) FROM edda_retention.import_session)+(SELECT count(*) \
+		FROM edda_retention.import_chunk)+(SELECT count(*) FROM \
+		edda_retention.import_tree_node)+(SELECT count(*) FROM \
+		edda_retention.import_tree_edge)",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(empty == 0, "committed import left transient private state");
 	let result = edd_search::search_material(
 		&mut importer,
@@ -741,12 +805,20 @@ async fn restricted_importer_publishes_only_verified_scoped_complete_transaction
 	// A forged admission index cannot make old source bytes satisfy freshness,
 	// including the no-op path over an already retained artifact/tier.
 	sqlx::query(
-		"DELETE FROM edda_ingestion.source_scope WHERE source_id=$1 AND tier='body_details'",
+		"DELETE FROM edda_ingestion.source_scope WHERE source_id=$1 \
+		AND tier='body_details'",
 	)
 	.bind(source.id())
 	.execute(&mut admin)
 	.await?;
-	sqlx::query("INSERT INTO edda_ingestion.source_scope SELECT $1,a,'body_details','2040-01-01T00:00:00Z'::timestamptz,0 FROM unnest(ARRAY[42,43]::numeric[]) a").bind(source.id()).execute(&mut importer).await?;
+	sqlx::query(
+		"INSERT INTO edda_ingestion.source_scope \
+		SELECT $1,a,'body_details','2040-01-01T00:00:00Z'::timestamptz,0 \
+		FROM unnest(ARRAY[42,43]::numeric[]) a",
+	)
+	.bind(source.id())
+	.execute(&mut importer)
+	.await?;
 	let mut fresh = request(42, DetailTier::BodyDetails);
 	fresh.required_observed_after = Some("2030-01-01T00:00:00Z".into());
 	edd_ingestion::enqueue(&mut importer, &fresh).await?;

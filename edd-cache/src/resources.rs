@@ -30,10 +30,21 @@ pub(crate) async fn gate(db: &mut PgConnection, additional: u64) -> Result<Resou
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
-	let existing:i64=sqlx::query_scalar("SELECT coalesce(sum((frozen_policy->>'max_job_bytes')::bigint*CASE WHEN cardinality(systems)=0 THEN (frozen_policy->>'max_scope_systems')::integer ELSE cardinality(systems) END),0)::bigint FROM edda_cache.demand WHERE state='active' AND expires_at>clock_timestamp()")
-        .fetch_one(&mut *tx).await?;
-	let background:i64=sqlx::query_scalar("SELECT (config->>'max_job_bytes')::bigint*(config->>'background_job_slots')::integer FROM edda_cache.policy WHERE singleton")
-        .fetch_one(&mut *tx).await?;
+	let existing: i64 = sqlx::query_scalar(
+		"SELECT coalesce(sum((frozen_policy->>'max_job_bytes')::bigint*CASE WHEN \
+		cardinality(systems)=0 THEN (frozen_policy->>'max_scope_systems')::integer ELSE \
+		cardinality(systems) END),0)::bigint FROM edda_cache.demand \
+		WHERE state='active' AND expires_at>clock_timestamp()",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
+	let background: i64 = sqlx::query_scalar(
+		"SELECT \
+		(config->>'max_job_bytes')::bigint*(config->>'background_job_slots')::integer \
+		FROM edda_cache.policy WHERE singleton",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
 	let additional = i64::try_from(additional).context("cache resource reservation overflow")?;
 	let total = existing
 		.checked_add(background)
@@ -102,9 +113,13 @@ pub async fn plan_watermark(
 		.filter(|v| *v > 0)
 		.filter(|_| latched || high_reached)
 	else {
-		return Ok(
-			json!({"status":"no_database_reclaim_target","resources":resources,"dry_run":true,"plan":null,"automatic_execution":false}),
-		);
+		return Ok(json!({
+			"status":"no_database_reclaim_target",
+			"resources":resources,
+			"dry_run":true,
+			"plan":null,
+			"automatic_execution":false
+		}));
 	};
 	let plan = crate::plan_eviction(db, systems, tier, max_rows).await?;
 	Ok(

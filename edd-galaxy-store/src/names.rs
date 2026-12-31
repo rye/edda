@@ -122,7 +122,8 @@ impl Names {
 					ON CONFLICT (vocabulary, name) DO NOTHING"
 				),
 				format!(
-					"SELECT code FROM galaxy.term WHERE vocabulary = '{vocabulary}' AND name = $1"
+					"SELECT code FROM galaxy.term \
+					WHERE vocabulary = '{vocabulary}' AND name = $1"
 				),
 			)
 		};

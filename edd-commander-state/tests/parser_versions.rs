@@ -9,7 +9,17 @@ use edd_journal_archive::StoredRecord;
 use serde_json::json;
 
 fn apply(state: &mut Checkpoint, sequence: u64, value: &serde_json::Value) {
-	let mut record:StoredRecord=serde_json::from_value(json!({"record":{"sequence":sequence,"file_id":"fixture","byte_offset":sequence*4096,"raw_line":format!("{value}\n"),"event_id":"fixture"},"received_at_unix":100+sequence})).unwrap();
+	let mut record: StoredRecord = serde_json::from_value(json!({
+		"record":{
+			"sequence":sequence,
+			"file_id":"fixture",
+			"byte_offset":sequence*4096,
+			"raw_line":format!("{value}\n"),
+			"event_id":"fixture"
+		},
+		"received_at_unix":100+sequence
+	}))
+	.unwrap();
 	// Reduction has no transport-authentication responsibility; this fixture
 	// keeps the opaque record exact and supplies already parsed game JSON.
 	record.record.sequence = sequence;
@@ -36,7 +46,11 @@ fn corrected_parser_refuses_completeness_for_present_malformed_materials_categor
 	apply(
 		&mut state,
 		1,
-		&json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Encoded":[{"Name":"datamined wake exceptions","Count":7}]}),
+		&json!({
+			"event":"Materials",
+			"Raw":[{"Name":"polonium","Count":13}],
+			"Encoded":[{"Name":"datamined wake exceptions","Count":7}]
+		}),
 	);
 	apply(&mut state, 2, &json!({"event":"Materials","Raw":false}));
 	assert!(
@@ -56,12 +70,22 @@ fn corrected_parser_validates_raw_source_time_before_body_text_sanitization() {
 		apply(
 			&mut corrected,
 			1,
-			&json!({"event":"Location","timestamp":invalid,"SystemAddress":u64::MAX,"StarPos":[-1,2,3]}),
+			&json!({
+				"event":"Location",
+				"timestamp":invalid,
+				"SystemAddress":u64::MAX,
+				"StarPos":[-1,2,3]
+			}),
 		);
 		apply(
 			&mut corrected,
 			2,
-			&json!({"event":"Scan","timestamp":invalid,"BodyID":9_007_199_254_740_993u64,"Landable":false}),
+			&json!({
+				"event":"Scan",
+				"timestamp":invalid,
+				"BodyID":9_007_199_254_740_993u64,
+				"Landable":false
+			}),
 		);
 		apply(
 			&mut corrected,

@@ -14,14 +14,24 @@ pub(super) async fn withdraw_demand_interests(db: &mut PgConnection, ids: &[Stri
 	Ok(())
 }
 pub(super) async fn expire(db: &mut PgConnection) -> Result<u64> {
-	let ids:Vec<String>=sqlx::query_scalar("UPDATE edda_cache.demand SET state='expired' WHERE id IN (SELECT id FROM edda_cache.demand WHERE state='active' AND expires_at<=clock_timestamp() ORDER BY expires_at LIMIT 256) RETURNING id").fetch_all(&mut *db).await?;
+	let ids: Vec<String> = sqlx::query_scalar(
+		"UPDATE edda_cache.demand SET state='expired' \
+		WHERE id IN (SELECT id FROM edda_cache.demand WHERE state='active' AND \
+		expires_at<=clock_timestamp() ORDER BY expires_at LIMIT 256) \
+		RETURNING id",
+	)
+	.fetch_all(&mut *db)
+	.await?;
 	withdraw_demand_interests(db, &ids).await?;
 	Ok(ids.len() as u64)
 }
 pub(super) fn request_hash(request: &DemandRequest) -> Result<String> {
-	Ok(digest(&serde_json::to_vec(
-		&json!({"center":request.center,"radius_ly":request.radius_ly,"tier":request.tier,"query_fingerprint":request.query_fingerprint}),
-	)?))
+	Ok(digest(&serde_json::to_vec(&json!({
+		"center":request.center,
+		"radius_ly":request.radius_ly,
+		"tier":request.tier,
+		"query_fingerprint":request.query_fingerprint
+	}))?))
 }
 #[expect(
 	clippy::cast_sign_loss,
@@ -42,7 +52,13 @@ pub(super) fn receipt(
 	})
 }
 pub(super) async fn demand_row(db: &mut PgConnection, id: &str) -> Result<sqlx::postgres::PgRow> {
-	Ok(sqlx::query("SELECT *,expires_at::text AS expiry,cardinality(systems) AS system_count FROM edda_cache.demand WHERE id=$1").bind(id).fetch_one(db).await?)
+	Ok(sqlx::query(
+		"SELECT *,expires_at::text AS expiry,cardinality(systems) AS system_count \
+		FROM edda_cache.demand WHERE id=$1",
+	)
+	.bind(id)
+	.fetch_one(db)
+	.await?)
 }
 pub(super) async fn bind_key(
 	db: &mut PgConnection,
@@ -131,7 +147,16 @@ async fn decide(
 	}
 	let key = digest(request.idempotency_key.as_bytes());
 	let hash = request_hash(request)?;
-	let prior=sqlx::query("SELECT d.*,d.expires_at::text AS expiry,cardinality(d.systems) AS system_count,k.request_hash AS key_hash FROM edda_cache.demand_key k JOIN edda_cache.demand d ON d.id=k.demand_id WHERE k.principal_id=$1 AND k.idempotency_hash=$2").bind(scope.principal()).bind(&key).fetch_optional(&mut *db).await?;
+	let prior = sqlx::query(
+		"SELECT d.*,d.expires_at::text AS expiry,cardinality(d.systems) AS system_count,\
+		k.request_hash AS key_hash FROM edda_cache.demand_key k \
+		JOIN edda_cache.demand d ON d.id=k.demand_id \
+		WHERE k.principal_id=$1 AND k.idempotency_hash=$2",
+	)
+	.bind(scope.principal())
+	.bind(&key)
+	.fetch_optional(&mut *db)
+	.await?;
 	if let Some(row) = prior {
 		if row.get::<String, _>("key_hash") != hash {
 			return Ok(DemandReceipt::refused(
@@ -149,7 +174,15 @@ async fn decide(
 			},
 		);
 	}
-	let scopes=sqlx::query("SELECT *,expires_at::text AS expiry,cardinality(systems) AS system_count FROM edda_cache.demand WHERE principal_id=$1 AND state='active' AND expires_at>clock_timestamp() ORDER BY created_at LIMIT 65").bind(scope.principal()).fetch_all(&mut *db).await?;
+	let scopes = sqlx::query(
+		"SELECT *,expires_at::text AS expiry,cardinality(systems) AS system_count \
+		FROM edda_cache.demand WHERE principal_id=$1 \
+		AND state='active' AND expires_at>clock_timestamp() \
+		ORDER BY created_at LIMIT 65",
+	)
+	.bind(scope.principal())
+	.fetch_all(&mut *db)
+	.await?;
 	for row in &scopes {
 		let existing: DemandRequest = serde_json::from_value(row.get("request"))?;
 		if existing.tier == request.tier
@@ -166,7 +199,16 @@ async fn decide(
 			"principal_scope_cap",
 		));
 	}
-	let cooldown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_cache.demand WHERE principal_id=$1 AND request_hash=$2 AND state='expired' AND expires_at>clock_timestamp()-($3::double precision*interval '1 second'))").bind(scope.principal()).bind(&hash).bind(f64::from(policy.cooldown_seconds)).fetch_one(&mut *db).await?;
+	let cooldown: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM edda_cache.demand WHERE principal_id=$1 AND \
+		request_hash=$2 AND state='expired' AND expires_at>clock_timestamp()-($3::double \
+		precision*interval '1 second'))",
+	)
+	.bind(scope.principal())
+	.bind(&hash)
+	.bind(f64::from(policy.cooldown_seconds))
+	.fetch_one(&mut *db)
+	.await?;
 	if cooldown {
 		return Ok(DemandReceipt::refused(
 			Refusal::RateLimited,
@@ -184,7 +226,13 @@ async fn decide(
 		} else {
 			systems.len() as u64
 		};
-	let totals=sqlx::query("SELECT count(*) AS count,coalesce(sum(reserved_bytes),0)::bigint AS bytes FROM edda_cache.demand WHERE state='active' AND expires_at>clock_timestamp()").fetch_one(&mut *db).await?;
+	let totals = sqlx::query(
+		"SELECT count(*) AS count,coalesce(sum(reserved_bytes),0)::bigint AS bytes \
+		FROM edda_cache.demand WHERE state='active' \
+		AND expires_at>clock_timestamp()",
+	)
+	.fetch_one(&mut *db)
+	.await?;
 	let background = policy.max_job_bytes * u64::from(policy.background_job_slots);
 	if totals.get::<i64, _>("count") >= i64::from(policy.max_active_global)
 		|| u64::try_from(totals.get::<i64, _>("bytes"))? + reserved + background
@@ -214,8 +262,33 @@ async fn decide(
 		.iter()
 		.map(|s| s.address.to_string())
 		.collect::<Vec<_>>();
-	sqlx::query("INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,policy_revision,required_generation,frozen_policy,systems,reserved_bytes,expires_at,state,phase) VALUES($1,$2,$3,$4,$5,$6,$7,($8::text[])::numeric[],$9,clock_timestamp()+($10::double precision*interval '1 second'),'active',$11)")
-        .bind(&id).bind(scope.principal()).bind(serde_json::to_value(request)?).bind(&hash).bind(revision).bind(generation).bind(serde_json::to_value(&policy)?).bind(addresses).bind(i64::try_from(reserved)?).bind(f64::from(policy.demand_ttl_seconds)).bind(if systems.is_empty(){DemandPhase::WaitingForSource}else{DemandPhase::Queued}.as_str()).execute(&mut *db).await?;
+	sqlx::query(
+		"INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,\
+		policy_revision,required_generation,frozen_policy,systems,reserved_bytes,\
+		expires_at,state,phase) \
+		VALUES($1,$2,$3,$4,$5,$6,$7,($8::text[])::numeric[],$9,\
+		clock_timestamp()+($10::double precision*interval '1 second'),'active',$11)",
+	)
+	.bind(&id)
+	.bind(scope.principal())
+	.bind(serde_json::to_value(request)?)
+	.bind(&hash)
+	.bind(revision)
+	.bind(generation)
+	.bind(serde_json::to_value(&policy)?)
+	.bind(addresses)
+	.bind(i64::try_from(reserved)?)
+	.bind(f64::from(policy.demand_ttl_seconds))
+	.bind(
+		if systems.is_empty() {
+			DemandPhase::WaitingForSource
+		} else {
+			DemandPhase::Queued
+		}
+		.as_str(),
+	)
+	.execute(&mut *db)
+	.await?;
 	bind_key(db, scope, &key, &hash, &id).await?;
 	reconcile_demand(db, &id).await?;
 	receipt(
@@ -252,7 +325,9 @@ pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<
 		let found = demanded_systems(db, &request, &policy).await?;
 		if found.truncated {
 			sqlx::query(
-				"UPDATE edda_cache.demand SET phase='budget_deferred',checked_at=clock_timestamp() WHERE id=$1",
+				"UPDATE edda_cache.demand \
+				SET phase='budget_deferred',checked_at=clock_timestamp() \
+				WHERE id=$1",
 			)
 			.bind(id)
 			.execute(db)
@@ -377,5 +452,13 @@ async fn long_expired(
 	older_than: Duration,
 	limit: u32,
 ) -> Result<Vec<String>> {
-	Ok(sqlx::query_scalar("SELECT id FROM edda_cache.demand WHERE state='expired' AND expires_at<clock_timestamp()-($1::double precision*interval '1 second') ORDER BY expires_at,id LIMIT $2").bind(older_than.as_secs_f64()).bind(i64::from(limit)).fetch_all(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT id FROM edda_cache.demand WHERE state='expired' \
+		AND expires_at<clock_timestamp()-($1::double precision*interval '1 second') \
+		ORDER BY expires_at,id LIMIT $2",
+	)
+	.bind(older_than.as_secs_f64())
+	.bind(i64::from(limit))
+	.fetch_all(db)
+	.await?)
 }

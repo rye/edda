@@ -195,7 +195,7 @@ mod tests {
         ] {
             let checked=parse(raw).unwrap_or_else(|_|panic!("valid unique-key JSON rejected"));
             let original:Value=serde_json::from_slice(raw).unwrap();
-            assert_eq!(serde_json::to_vec(&checked).unwrap(),serde_json::to_vec(&original).unwrap());
+            assert_eq!(serde_json::to_vec(&checked).unwrap(), serde_json::to_vec(&original).unwrap());
         }
 		for count in 0..=16 {
 			let key = format!("{}\"é😀", "\\".repeat(count));

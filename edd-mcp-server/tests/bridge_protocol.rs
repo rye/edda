@@ -49,11 +49,11 @@ impl Server {
 			let mut clients = JoinSet::new();
 			loop {
 				tokio::select! {
-					accepted=listener.accept()=>match accepted {
-						Ok((socket,_))=>{let mode=mode.clone();let log=Arc::clone(&log);clients.spawn(async move {let _=serve(socket,mode,log).await;});}
-						Err(_)=>break,
+					accepted = listener.accept() => match accepted {
+						Ok((socket, _)) => {let mode = mode.clone();let log = Arc::clone(&log);clients.spawn(async move {let _ = serve(socket, mode, log).await;});}
+						Err(_) => break,
 					},
-					_=clients.join_next(),if !clients.is_empty()=>{},
+					_ = clients.join_next(), if !clients.is_empty() => {},
 				}
 			}
 		});
@@ -69,7 +69,16 @@ impl Server {
 }
 async fn json_response(socket: &mut TcpStream, status: &str, value: Value) -> Result<()> {
 	let bytes = serde_json::to_vec(&value)?;
-	socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",bytes.len()).as_bytes()).await?;
+	socket
+		.write_all(
+			format!(
+				"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: \
+				{}\r\nConnection: close\r\n\r\n",
+				bytes.len()
+			)
+			.as_bytes(),
+		)
+		.await?;
 	socket.write_all(&bytes).await?;
 	Ok(())
 }
@@ -83,7 +92,19 @@ async fn frame(socket: &mut TcpStream, value: Value) -> Result<()> {
 	Ok(())
 }
 fn event(sequence: u64, kind: &str, payload: &Value, replay: bool) -> Value {
-	json!({"type":"event","event":{"id":format!("synthetic:{sequence}"),"sequence":sequence,"kind":kind,"observed_at":"2026-10-25T00:00:00Z","received_at_unix":100,"system_address":"42","payload":payload,"replay":replay}})
+	json!({
+		"type":"event",
+		"event":{
+			"id":format!("synthetic:{sequence}"),
+			"sequence":sequence,
+			"kind":kind,
+			"observed_at":"2026-10-25T00:00:00Z",
+			"received_at_unix":100,
+			"system_address":"42",
+			"payload":payload,
+			"replay":replay
+		}
+	})
 }
 #[expect(
 	clippy::too_many_lines,
@@ -138,7 +159,16 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			.await?;
 			return Ok(());
 		}
-		frame(&mut socket,json!({"type":"ready","schema_version":1,"live_only":types!="BadReadyTest","latest_sequence":40})).await?;
+		frame(
+			&mut socket,
+			json!({
+				"type":"ready",
+				"schema_version":1,
+				"live_only":types!="BadReadyTest",
+				"latest_sequence":40
+			}),
+		)
+		.await?;
 		match types.as_str() {
 			"LagTest" => frame(&mut socket, json!({"type":"lagged","dropped":3})).await?,
 			"TimeoutTest" => tokio::time::sleep(Duration::from_millis(1300)).await,
@@ -207,7 +237,18 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 				return Ok(());
 			}
 			Mode::OversizedCompactResult => {
-				return json_response(&mut socket,"200 OK",json!({"confirmed_location":{"system_name":"s".repeat(256*1024),"private_chat":PRIVATE},"private_chat":PRIVATE})).await;
+				return json_response(
+					&mut socket,
+					"200 OK",
+					json!({
+						"confirmed_location":{
+							"system_name":"s".repeat(256*1024),
+							"private_chat":PRIVATE
+						},
+						"private_chat":PRIVATE
+					}),
+				)
+				.await;
 			}
 			Mode::Normal | Mode::MalformedTimes => {}
 		}
@@ -220,7 +261,15 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 					&& params.get("commodity").map(String::as_str) == Some("structuralregulators")
 			);
 			ensure!(params.get("at_time").map(String::as_str) == Some("2026-10-31T22:46:30Z"));
-			json!({"schema_version":1,"status":"ok","processed_through":"33769","snapshot":{"evidence":{"sequence":"33713","observed_at":"2026-10-31T22:46:30Z"},"resources":[{"name":"structuralregulators","remaining":535}]}})
+			json!({
+				"schema_version":1,
+				"status":"ok",
+				"processed_through":"33769",
+				"snapshot":{
+					"evidence":{"sequence":"33713","observed_at":"2026-10-31T22:46:30Z"},
+					"resources":[{"name":"structuralregulators","remaining":535}]
+				}
+			})
 		}
 		"/v1/commander/construction/haul" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -232,7 +281,12 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 					&& params.get("radius_ly").and_then(|v| v.parse::<f64>().ok()) == Some(40.0)
 					&& !params.contains_key("max_arrival_ls")
 			);
-			json!({"status":"ok","market":{"source":"public_market","market_id":"128"},"total_units":64,"requirements":[{"commodity":"steel","status":"supplied"}]})
+			json!({
+				"status":"ok",
+				"market":{"source":"public_market","market_id":"128"},
+				"total_units":64,
+				"requirements":[{"commodity":"steel","status":"supplied"}]
+			})
 		}
 		"/v1/commander/unsold-data" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -241,7 +295,15 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 					&& params.get("offset").map(String::as_str) == Some("20")
 					&& !params.contains_key("limit")
 			);
-			let mut reply = json!({"schema_version":1,"page":{"view":"lost_systems","offset":20,"total":21,"rows":[{"system_address":u64::MAX.to_string()}]}});
+			let mut reply = json!({
+				"schema_version":1,
+				"page":{
+					"view":"lost_systems",
+					"offset":20,
+					"total":21,
+					"rows":[{"system_address":u64::MAX.to_string()}]
+				}
+			});
 			if params.len() > 2 {
 				ensure!(
 					params.get("earnings_from").map(String::as_str)
@@ -261,7 +323,11 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 					&& params.get("ship_id").map(String::as_str) == Some("7")
 					&& !params.contains_key("limit")
 			);
-			json!({"schema_version":1,"ship":{"ship_id":"7"},"page":{"view":"modules","total":0,"rows":[]}})
+			json!({
+				"schema_version":1,
+				"ship":{"ship_id":"7"},
+				"page":{"view":"modules","total":0,"rows":[]}
+			})
 		}
 		"/v1/commander/missions" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -269,7 +335,10 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 				params.get("view").map(String::as_str) == Some("ended")
 					&& params.get("limit").map(String::as_str) == Some("5")
 			);
-			json!({"schema_version":1,"page":{"view":"ended","total":1,"rows":[{"mission_id":u64::MAX.to_string()}]}})
+			json!({
+				"schema_version":1,
+				"page":{"view":"ended","total":1,"rows":[{"mission_id":u64::MAX.to_string()}]}
+			})
 		}
 		"/v1/commander/vouchers" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -277,7 +346,22 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 				params.get("view").map(String::as_str) == Some("lost")
 					&& params.get("limit").map(String::as_str) == Some("5")
 			);
-			json!({"schema_version":1,"bounties":{"credits":null,"reasons":["uncertain_death"]},"page":{"view":"lost","total":1,"rows":[{"type":"bounty","faction":"Synthetic","credits":1000,"loss_is_certain":false}]}})
+			json!({
+				"schema_version":1,
+				"bounties":{"credits":null,"reasons":["uncertain_death"]},
+				"page":{
+					"view":"lost",
+					"total":1,
+					"rows":[
+						{
+							"type":"bounty",
+							"faction":"Synthetic",
+							"credits":1000,
+							"loss_is_certain":false
+						}
+					]
+				}
+			})
 		}
 		"/v1/commander/crime-debts" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -285,7 +369,24 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 				params.get("view").map(String::as_str) == Some("crimes")
 					&& params.get("limit").map(String::as_str) == Some("5")
 			);
-			json!({"schema_version":1,"standing":"may_owe","fines":{"credits":null,"reasons":["start_unknown"]},"page":{"view":"crimes","total":1,"rows":[{"type":"bounty","name":"Synthetic","crime":"assault","credits":1000,"may_be_paid":true}]}})
+			json!({
+				"schema_version":1,
+				"standing":"may_owe",
+				"fines":{"credits":null,"reasons":["start_unknown"]},
+				"page":{
+					"view":"crimes",
+					"total":1,
+					"rows":[
+						{
+							"type":"bounty",
+							"name":"Synthetic",
+							"crime":"assault",
+							"credits":1000,
+							"may_be_paid":true
+						}
+					]
+				}
+			})
 		}
 		"/v1/commander/trades" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -294,60 +395,155 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 					&& params.get("limit").map(String::as_str) == Some("5")
 					&& !params.contains_key("to")
 			);
-			json!({"schema_version":1,"trades":{"sales":{"profit":-20},"reasons":["unreadable_line"]},"cargo":{"cost":null},"page":{"view":"trades","total":1,"rows":[{"type":"sale","commodity":"gold","profit":-20,"stolen":false}]}})
+			json!({
+				"schema_version":1,
+				"trades":{"sales":{"profit":-20},"reasons":["unreadable_line"]},
+				"cargo":{"cost":null},
+				"page":{
+					"view":"trades",
+					"total":1,
+					"rows":[{"type":"sale","commodity":"gold","profit":-20,"stolen":false}]
+				}
+			})
 		}
 		"/v1/commander/system-survey" => {
 			ensure!(url.query().is_none());
-			json!({"schema_version":1,"current_system":{"system_address":u64::MAX.to_string(),"survey":{"body_count":null,"bodies_found":2}}})
+			json!({
+				"schema_version":1,
+				"current_system":{
+					"system_address":u64::MAX.to_string(),
+					"survey":{"body_count":null,"bodies_found":2}
+				}
+			})
 		}
 		"/v1/commander/community-goals" => {
 			ensure!(url.query().is_none());
-			json!({"schema_version":1,"joined":[{"cgid":"726","status":"joined","player_contribution":null,"expiry":"2099-01-20T06:00:00Z"}],"ended":[{"cgid":"800","status":"rewarded","reward":5_000_000,"end_may_be_missed":false},{"cgid":"900","status":"not_listed","reward":null,"end_may_be_missed":true}]})
+			json!({
+				"schema_version":1,
+				"joined":[
+					{
+						"cgid":"726",
+						"status":"joined",
+						"player_contribution":null,
+						"expiry":"2099-01-20T06:00:00Z"
+					}
+				],
+				"ended":[
+					{"cgid":"800","status":"rewarded","reward":5_000_000,"end_may_be_missed":false},
+					{"cgid":"900","status":"not_listed","reward":null,"end_may_be_missed":true}
+				]
+			})
 		}
 		"/v1/commander/powerplay" => {
 			ensure!(url.query().is_none());
-			json!({"schema_version":1,"status":"pledged","pledge":{"power":"Synthetic Power","rank":{"value":4},"merits":null},"gains":[{"merits_gained":100,"total_merits":1150,"difference":-10,"system":{"system_address":u64::MAX.to_string()}}]})
+			json!({
+				"schema_version":1,
+				"status":"pledged",
+				"pledge":{"power":"Synthetic Power","rank":{"value":4},"merits":null},
+				"gains":[
+					{
+						"merits_gained":100,
+						"total_merits":1150,
+						"difference":-10,
+						"system":{"system_address":u64::MAX.to_string()}
+					}
+				]
+			})
 		}
 		"/v1/commander/profile" => {
 			ensure!(url.query().is_none());
-			json!({"schema_version":1,"name":"Synthetic","credits":1500,"loan":null,"totals":{"time":{"played_seconds":3600},"combat":{"bounties_claimed":null}}})
+			json!({
+				"schema_version":1,
+				"name":"Synthetic",
+				"credits":1500,
+				"loan":null,
+				"totals":{"time":{"played_seconds":3600},"combat":{"bounties_claimed":null}}
+			})
 		}
 		"/v1/commander/wealth" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
 			ensure!(params.len() == 2 && params["offset"] == "2" && params["limit"] == "1");
-			json!({"schema_version":1,"page":{"view":"game_starts","offset":2,"total":3,"next_offset":null,"rows":[{"credits":null,"current_wealth":900}]}})
+			json!({
+				"schema_version":1,
+				"page":{
+					"view":"game_starts",
+					"offset":2,
+					"total":3,
+					"next_offset":null,
+					"rows":[{"credits":null,"current_wealth":900}]
+				}
+			})
 		}
 		"/v1/commander/factions" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
 			ensure!(params.len() == 2 && params["offset"] == "0" && params["limit"] == "1");
-			json!({"schema_version":1,"page":{"view":"factions","total":1,"rows":[{"faction":"Synthetic","reputation":-41.0,"standing":"unfriendly"}]}})
+			json!({
+				"schema_version":1,
+				"page":{
+					"view":"factions",
+					"total":1,
+					"rows":[{"faction":"Synthetic","reputation":-41.0,"standing":"unfriendly"}]
+				}
+			})
 		}
 		"/v1/commander/engineers" => {
 			ensure!(url.query().is_none());
-			json!({"schema_version":1,"engineers":[{"name":"Synthetic","progress":"Invited","grade":null}],"last_listed":null})
+			json!({
+				"schema_version":1,
+				"engineers":[{"name":"Synthetic","progress":"Invited","grade":null}],
+				"last_listed":null
+			})
 		}
 		"/v1/commander/ranks" => {
 			ensure!(url.query().is_none());
-			json!({"schema_version":1,"ranks":[{"kind":"Combat","rank":4,"name":"Expert","progress_percent":null}],"reputation":[{"superpower":"Empire","reputation":-35.25}]})
+			json!({
+				"schema_version":1,
+				"ranks":[{"kind":"Combat","rank":4,"name":"Expert","progress_percent":null}],
+				"reputation":[{"superpower":"Empire","reputation":-35.25}]
+			})
 		}
 		"/v1/dashboard/galaxy/query-performance" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
 			let detail = params.get("query_id").map(String::as_str) == Some("-9007199254740993");
 			ensure!(detail || params.get("rule").map(String::as_str) == Some("slow_statement"));
 			json!({"status":"available","report":{"findings":[],"statements":[
-				{"query_id":"-9007199254740993","text":"SELECT ? ".repeat(100),"plan":{"node":"Seq Scan"}}
+				{
+					"query_id":"-9007199254740993",
+					"text":"SELECT ? ".repeat(100),
+					"plan":{"node":"Seq Scan"}
+				}
 			]}})
 		}
 		"/v1/dashboard/galaxy/write-timing" => json!({"status":"available","phases":[
-			{"source_kind":"eddn","phase":"commit","latest":null,"trend":[{"window_end":1,"p99_micros":7}]}
+			{
+				"source_kind":"eddn",
+				"phase":"commit",
+				"latest":null,
+				"trend":[{"window_end":1,"p99_micros":7}]
+			}
 		]}),
 		"/v1/commander/routes/current" => json!({"status":"active","route":{
 			"file_timestamp":"2026-01-01T00:00:00Z",
 			"waypoint_count":1,
-			"waypoints":[{"system_address":u64::MAX.to_string(),"star_system":"Synthetic destination","star_class":"N"}]
+			"waypoints":[
+				{
+					"system_address":u64::MAX.to_string(),
+					"star_system":"Synthetic destination",
+					"star_class":"N"
+				}
+			]
 		}}),
 		"/v1/commander/market-snapshots" => {
-			json!({"snapshots":[{"snapshot_id":"a".repeat(64),"market_id":"18446744073709551615","station_name":"Synthetic Station"}],"total":1})
+			json!({
+				"snapshots":[
+					{
+						"snapshot_id":"a".repeat(64),
+						"market_id":"18446744073709551615",
+						"station_name":"Synthetic Station"
+					}
+				],
+				"total":1
+			})
 		}
 		"/v1/commander/market-snapshots/diff" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -355,28 +551,154 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 				params.get("market_id").map(String::as_str) == Some("18446744073709551615")
 					&& params.get("commodities").map(String::as_str) == Some("platinum")
 			);
-			json!({"status":"compared","market_id":"18446744073709551615","commodities":[{"name":"platinum","status":"changed","sell_price":{"before":100,"after":123,"change":23}}],"total":1})
+			json!({
+				"status":"compared",
+				"market_id":"18446744073709551615",
+				"commodities":[
+					{
+						"name":"platinum",
+						"status":"changed",
+						"sell_price":{"before":100,"after":123,"change":23}
+					}
+				],
+				"total":1
+			})
 		}
 		path if path.starts_with("/v1/commander/market-snapshots/") => {
-			json!({"snapshot":{"name":"Market.json","content":"{\"MarketID\":18446744073709551615,\"Items\":[{\"Name\":\"platinum\",\"SellPrice\":100}]}"},"retention":"immutable_market_snapshot"})
+			json!({
+				"snapshot":{
+					"name":"Market.json",
+					"content":"{\"MarketID\":18446744073709551615,\"Items\":[{\"Name\":\"platinum\",\"SellPrice\":100}]}"
+				},
+				"retention":"immutable_market_snapshot"
+			})
 		}
 		"/v1/commander/files/Market.json" => {
-			json!({"snapshot":{"name":"Market.json","content":"{\"MarketID\":18446744073709551615,\"Items\":[{\"Name\":\"platinum\",\"SellPrice\":123},{\"Name\":\"painite\",\"SellPrice\":456}]}"},"received_at_unix":10})
+			json!({
+				"snapshot":{
+					"name":"Market.json",
+					"content":"{\"MarketID\":18446744073709551615,\"Items\":[{\"Name\":\"platinum\",\"SellPrice\":123},{\"Name\":\"painite\",\"SellPrice\":456}]}"
+				},
+				"received_at_unix":10
+			})
 		}
 		"/v1/commander/context" => {
-			json!({"confirmed_location":{"system_name":"Synthetic Last Location","system_address":"18446744073709551615","star_pos_ly":[1,-2,3],"observed_at":"2001-01-01T00:00:00Z","received_at_unix":100,"sequence":40,"private_chat":PRIVATE},"processed_through":40,"transport_gap":false,"private_chat":PRIVATE})
+			json!({
+				"confirmed_location":{
+					"system_name":"Synthetic Last Location",
+					"system_address":"18446744073709551615",
+					"star_pos_ly":[1,-2,3],
+					"observed_at":"2001-01-01T00:00:00Z",
+					"received_at_unix":100,
+					"sequence":40,
+					"private_chat":PRIVATE
+				},
+				"processed_through":40,
+				"transport_gap":false,
+				"private_chat":PRIVATE
+			})
 		}
 		"/v1/commander/inventory" => {
 			json!({"schema_version":2,"materials":{"Raw":{"polonium":12}},"category_complete":{"Raw":true},"observed_at":"2026-10-25T00:00:00Z","observed_at_scope":"latest_inventory_event_across_categories_legacy_field","transport_gap":false,"stale":null,"freshness_policy":null,
                 "processed_through":"18446744073709551615","received_through":"18446744073709551615",
-                "category_status":{"Raw":{"complete":true,"confidence":"complete_applied_prefix","evidence":{"version":1,"source":"private_journal","event_kind":"Materials","sequence":"18446744073709551615","observed_at":"2000-01-01T00:00:00Z","received_at_unix":100,"raw_line":PRIVATE},"source_age_seconds":86400,"source_age_status":"known","receipt_age_seconds":1,"receipt_age_status":"known","stale":null,"private_chat":PRIVATE},"UnknownCategory":{"private_chat":PRIVATE}},"private_chat":PRIVATE})
+                "category_status":{
+                	"Raw":{
+                		"complete":true,
+                		"confidence":"complete_applied_prefix",
+                		"evidence":{
+                			"version":1,
+                			"source":"private_journal",
+                			"event_kind":"Materials",
+                			"sequence":"18446744073709551615",
+                			"observed_at":"2000-01-01T00:00:00Z",
+                			"received_at_unix":100,
+                			"raw_line":PRIVATE
+                		},
+                		"source_age_seconds":86400,
+                		"source_age_status":"known",
+                		"receipt_age_seconds":1,
+                		"receipt_age_status":"known",
+                		"stale":null,
+                		"private_chat":PRIVATE
+                	},
+                	"UnknownCategory":{"private_chat":PRIVATE}
+                },"private_chat":PRIVATE})
 		}
 		"/v1/commander/body-context" => {
-			let evidence = json!({"source":"private_journal","event_kind":"SAASignalsFound","sequence":40,"observed_at":"2001-01-01T00:00:00Z"});
-			json!({"schema_version":1,"system":{"system_address":"42","system_name":"Synthetic","evidence":evidence},"current_body":{"body_id":7,"body_name":"Synthetic 7","basis":"landed","evidence":evidence,"dossier":{"body_id":7,"body_name":"Synthetic 7","scan":{"planet_class":"Rocky body","landable":null,"evidence":evidence,"private_chat":PRIVATE},"signal_reports":[{"evidence":evidence,"signals":[{"canonical_type":"$PlanetaryMiningLocation_Name;","display_name":"Planetary mining locations","category":"planetary_mining","count":3,"individual_site":PRIVATE}],"truncated":false}],"individual_locations":[PRIVATE]}},"last_scanned_body":null,"selected_target":{"status":"unsupported"},"journal_coverage":{"scope":"current_confirmed_system","bodies_retained":1,"max_bodies":128,"truncated":false,"complete":false},"public_catalog":{"status":"unavailable"},"processed_through":40,"transport_gap":false,"private_chat":PRIVATE})
+			let evidence = json!({
+				"source":"private_journal",
+				"event_kind":"SAASignalsFound",
+				"sequence":40,
+				"observed_at":"2001-01-01T00:00:00Z"
+			});
+			json!({
+				"schema_version":1,
+				"system":{"system_address":"42","system_name":"Synthetic","evidence":evidence},
+				"current_body":{
+					"body_id":7,
+					"body_name":"Synthetic 7",
+					"basis":"landed",
+					"evidence":evidence,
+					"dossier":{
+						"body_id":7,
+						"body_name":"Synthetic 7",
+						"scan":{
+							"planet_class":"Rocky body",
+							"landable":null,
+							"evidence":evidence,
+							"private_chat":PRIVATE
+						},
+						"signal_reports":[
+							{
+								"evidence":evidence,
+								"signals":[
+									{
+										"canonical_type":"$PlanetaryMiningLocation_Name;",
+										"display_name":"Planetary mining locations",
+										"category":"planetary_mining",
+										"count":3,
+										"individual_site":PRIVATE
+									}
+								],
+								"truncated":false
+							}
+						],
+						"individual_locations":[PRIVATE]
+					}
+				},
+				"last_scanned_body":null,
+				"selected_target":{"status":"unsupported"},
+				"journal_coverage":{
+					"scope":"current_confirmed_system",
+					"bodies_retained":1,
+					"max_bodies":128,
+					"truncated":false,
+					"complete":false
+				},
+				"public_catalog":{"status":"unavailable"},
+				"processed_through":40,
+				"transport_gap":false,
+				"private_chat":PRIVATE
+			})
 		}
 		"/v1/commander/opportunities" => {
-			json!({"system_address":"42","opportunities":[{"id":"body:7","body_id":7,"body_name":"Synthetic 7","biological_signals":2,"footfall_status":"unknown","private_chat":PRIVATE}],"transport_gap":false,"rule_version":1,"caveat":"Candidates only","private_chat":PRIVATE})
+			json!({
+				"system_address":"42",
+				"opportunities":[
+					{
+						"id":"body:7",
+						"body_id":7,
+						"body_name":"Synthetic 7",
+						"biological_signals":2,
+						"footfall_status":"unknown",
+						"private_chat":PRIVATE
+					}
+				],
+				"transport_gap":false,
+				"rule_version":1,
+				"caveat":"Candidates only",
+				"private_chat":PRIVATE
+			})
 		}
 		_ => {
 			json_response(
@@ -389,7 +711,12 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 		}
 	};
 	if matches!(mode, Mode::MalformedTimes) {
-		value["freshness_policy"] = json!({"version":1,"basis":"source_observation_age","max_age_seconds":60,"private_chat":PRIVATE});
+		value["freshness_policy"] = json!({
+			"version":1,
+			"basis":"source_observation_age",
+			"max_age_seconds":60,
+			"private_chat":PRIVATE
+		});
 		value["stale"] = json!(false);
 		if url.path() == "/v1/commander/inventory" {
 			value["category_status"]["Raw"]["stale"] = json!(true);
@@ -403,7 +730,12 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 		if url.path() == "/v1/commander/body-context" {
 			value["current_body"]["body_id"] = json!(9_007_199_254_740_993u64);
 			value["current_body"]["dossier"]["body_id"] = json!(9_007_199_254_740_993u64);
-			value["current_body"]["identity"] = json!({"version":1,"system_address":"wrong-private-system","body_id":"wrong-private-body","private_chat":PRIVATE});
+			value["current_body"]["identity"] = json!({
+				"version":1,
+				"system_address":"wrong-private-system",
+				"body_id":"wrong-private-body",
+				"private_chat":PRIVATE
+			});
 			value["current_body"]["evidence"]["observed_at"] = json!("invalid-source-time");
 			value["current_body"]["evidence"]["observation"] = json!({"version":1,"source":"private_journal",
                 "sequence":"40","observed_at":"invalid-source-time","source_age_seconds":0,
@@ -482,7 +814,16 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	let mut client = Client::start(mcp(), &server.url, &token.0, true).await?;
 	let discovery = client.result("tools/list", json!({}), DEADLINE).await?;
 	bridge_check::validate_discovery(&discovery)?;
-	let depot=call(&mut client,"get_construction_depot",json!({"market_id":"4397861635","commodity":"structuralregulators","at_time":"2026-10-31T22:46:30Z"})).await?;
+	let depot = call(
+		&mut client,
+		"get_construction_depot",
+		json!({
+			"market_id":"4397861635",
+			"commodity":"structuralregulators",
+			"at_time":"2026-10-31T22:46:30Z"
+		}),
+	)
+	.await?;
 	ensure!(
 		depot["snapshot"]["resources"][0]["remaining"] == 535
 			&& depot["snapshot"]["evidence"]["sequence"] == "33713"
@@ -490,7 +831,13 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	let haul = call(
 		&mut client,
 		"suggest_construction_haul",
-		json!({"market_id":"4397861635","cargo_capacity":64,"public_supply":true,"min_pad":"large","radius_ly":40}),
+		json!({
+			"market_id":"4397861635",
+			"cargo_capacity":64,
+			"public_supply":true,
+			"min_pad":"large",
+			"radius_ly":40
+		}),
 	)
 	.await?;
 	ensure!(
@@ -838,10 +1185,30 @@ async fn explicit_read_wait_workflow_is_one_bounded_sanitized_operation() -> Res
 	);
 	ensure!(requests[1].contains(&bridge_check::LIVE_TYPES.join("%2C")));
 	// Output is a whitelist with strict text/address/time/event bounds.
-	let dirty = json!({"confirmed_location":{"system_name":format!("\u{1b}{}","a".repeat(5000)),"system_address":"not-an-address","observed_at":PRIVATE,"raw":PRIVATE},"processed_through":{},"private":PRIVATE});
+	let dirty = json!({
+		"confirmed_location":{
+			"system_name":format!("\u{1b}{}","a".repeat(5000)),
+			"system_address":"not-an-address",
+			"observed_at":PRIVATE,
+			"raw":PRIVATE
+		},
+		"processed_through":{},
+		"private":PRIVATE
+	});
 	let output = bridge_check::summary(
 		&dirty,
-		&json!({"events":[{"kind":"k".repeat(5000),"summary":"s".repeat(5000),"observed_at":PRIVATE,"payload":PRIVATE}],"stop_reason":"deadline","dropped":0}),
+		&json!({
+			"events":[
+				{
+					"kind":"k".repeat(5000),
+					"summary":"s".repeat(5000),
+					"observed_at":PRIVATE,
+					"payload":PRIVATE
+				}
+			],
+			"stop_reason":"deadline",
+			"dropped":0
+		}),
 	)?;
 	ensure!(
 		output["context"]["system_name"].as_str().unwrap().len() == 128

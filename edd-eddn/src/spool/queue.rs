@@ -155,7 +155,8 @@ impl Queue {
 		let timestamp: Option<i64> = self
 			.db()?
 			.query_row(
-				"SELECT captured_at FROM messages WHERE captured_at <= ?1 ORDER BY sequence DESC LIMIT 1",
+				"SELECT captured_at FROM messages WHERE captured_at <= ?1 \
+				ORDER BY sequence DESC LIMIT 1",
 				[at.timestamp()],
 				|row| row.get(0),
 			)

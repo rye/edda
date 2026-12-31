@@ -82,14 +82,16 @@ impl DashboardDatabase {
 		}
 		if tier == "month" {
 			let permitted: bool = sqlx::query_scalar(
-				"SELECT has_column_privilege('edda_galaxy.spansh_request', 'tier', 'INSERT')",
+				"SELECT has_column_privilege('edda_galaxy.spansh_request', 'tier', \
+				'INSERT')",
 			)
 			.fetch_one(&mut *db)
 			.await?;
 			if permitted {
 				// An earlier dashboard reads two rows, so it must not find a third.
 				sqlx::query(
-					"INSERT INTO edda_galaxy.spansh_request (tier) VALUES ('month') ON CONFLICT DO NOTHING",
+					"INSERT INTO edda_galaxy.spansh_request (tier) \
+					VALUES ('month') ON CONFLICT DO NOTHING",
 				)
 				.execute(&mut *db)
 				.await?;
@@ -208,7 +210,8 @@ async fn read_progress(tx: &mut Transaction<'_, Postgres>) -> Result<Value> {
 	if exists {
 		// The status row classifies imports; the dashboard reader may lack access to it.
 		let readable: Option<bool> = sqlx::query_scalar(
-			"SELECT has_table_privilege(to_regclass('edda_galaxy.maintenance_status'), 'SELECT')",
+			"SELECT has_table_privilege(to_regclass('edda_galaxy.maintenance_status'), \
+			'SELECT')",
 		)
 		.fetch_one(&mut **tx)
 		.await?;

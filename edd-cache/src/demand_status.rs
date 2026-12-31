@@ -34,14 +34,30 @@ pub async fn demand_status(
 		&policy.commander_id == scope.commander(),
 		"demand status outside configured commander"
 	);
-	let row = sqlx::query("WITH ts AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT d.id::text,CASE WHEN d.state='expired' OR d.expires_at<=ts.at THEN 'expired' ELSE 'active' END AS state,d.phase,pg_catalog.to_char(d.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS expires_at,pg_catalog.to_char(d.checked_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS checked_at,pg_catalog.to_char(ts.at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS snapshot_at,pg_catalog.cardinality(d.systems) AS admitted_systems FROM edda_cache.demand d CROSS JOIN ts WHERE d.id=$1 AND d.principal_id=$2")
-        .bind(id.to_string()).bind(scope.principal()).fetch_optional(&mut *tx).await?;
+	let row = sqlx::query(
+		"WITH ts AS (SELECT pg_catalog.clock_timestamp() AS at) \
+		SELECT d.id::text,CASE WHEN d.state='expired' \
+		OR d.expires_at<=ts.at THEN 'expired' ELSE 'active' END AS state,d.phase,\
+		pg_catalog.to_char(d.expires_at AT TIME ZONE 'UTC',\
+		'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS expires_at,\
+		pg_catalog.to_char(d.checked_at AT TIME ZONE 'UTC',\
+		'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS checked_at,pg_catalog.to_char(ts.at AT \
+		TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS snapshot_at,\
+		pg_catalog.cardinality(d.systems) AS admitted_systems \
+		FROM edda_cache.demand d CROSS JOIN ts WHERE d.id=$1 \
+		AND d.principal_id=$2",
+	)
+	.bind(id.to_string())
+	.bind(scope.principal())
+	.fetch_optional(&mut *tx)
+	.await?;
 	let Some(row) = row else {
 		tx.commit().await?;
 		return Ok(DemandStatus::not_found());
 	};
 	let jobs: Vec<String> = sqlx::query_scalar(
-		"SELECT DISTINCT job_id FROM edda_cache.demand_work WHERE demand_id=$1 ORDER BY job_id LIMIT 65",
+		"SELECT DISTINCT job_id FROM edda_cache.demand_work \
+		WHERE demand_id=$1 ORDER BY job_id LIMIT 65",
 	)
 	.bind(id.to_string())
 	.fetch_all(&mut *tx)

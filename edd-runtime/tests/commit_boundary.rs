@@ -41,7 +41,12 @@ impl Fixture {
 			// Reproduce the former ordinary-deferred-trigger implementation in
 			// this new disposable database only. Preserve all other validation,
 			// function ownership/path/ACLs and application code.
-			let current:String=sqlx::query_scalar("SELECT pg_catalog.pg_get_functiondef('edda_retention.validate_import_commit()'::pg_catalog.regprocedure)").fetch_one(&mut admin).await?;
+			let current: String = sqlx::query_scalar(
+				"SELECT \
+				pg_catalog.pg_get_functiondef('edda_retention.validate_import_commit()'::pg_catalog.regprocedure)",
+			)
+			.fetch_one(&mut admin)
+			.await?;
 			let removed = current
 				.lines()
 				.filter(|line| line.contains("IF pg_catalog.current_query() !~*"))
@@ -147,8 +152,25 @@ async fn finished_checkpoint(
 			.bind(meta["output_sha256"].as_str().unwrap())
 			.fetch_one(&mut *db)
 			.await?;
-	sqlx::query("UPDATE edda_ingestion.work SET state='complete',receipt=$2,worker_id=NULL,lease_until=NULL WHERE id=$1").bind(&lease.job_id).bind(&receipt).execute(&mut *db).await?;
-	sqlx::query("UPDATE edda_ingestion.attempt SET state='complete',checkpoint=$3,finished_at=clock_timestamp() WHERE job_id=$1 AND fence=$2").bind(&lease.job_id).bind(lease.fence).bind(&receipt).execute(db).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.work \
+		SET state='complete',receipt=$2,worker_id=NULL,lease_until=NULL \
+		WHERE id=$1",
+	)
+	.bind(&lease.job_id)
+	.bind(&receipt)
+	.execute(&mut *db)
+	.await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.attempt \
+		SET state='complete',checkpoint=$3,finished_at=clock_timestamp() \
+		WHERE job_id=$1 AND fence=$2",
+	)
+	.bind(&lease.job_id)
+	.bind(lease.fence)
+	.bind(&receipt)
+	.execute(db)
+	.await?;
 	Ok(receipt)
 }
 
@@ -188,10 +210,24 @@ async fn scenario(guarded: bool, reopen: bool) -> Result<()> {
 		"uncommitted import session became externally visible"
 	);
 	if reopen {
-		sqlx::query("UPDATE edda_ingestion.work SET state='queued',required_generation=required_generation+1,fence=fence+1,attempts=0,receipt=NULL,available_at=clock_timestamp() WHERE id=$1").bind(&fixture.lease.job_id).execute(&mut *tx).await?;
+		sqlx::query(
+			"UPDATE edda_ingestion.work \
+			SET state='queued',required_generation=required_generation+1,fence=fence+1,\
+			attempts=0,receipt=NULL,available_at=clock_timestamp() \
+			WHERE id=$1",
+		)
+		.bind(&fixture.lease.job_id)
+		.execute(&mut *tx)
+		.await?;
 	} else {
 		// Sleep against the server's actual saved deadline, not an edited clock.
-		sqlx::query("SELECT pg_catalog.pg_sleep(greatest(0::double precision,extract(epoch FROM (($1::text)::timestamptz-clock_timestamp()))::double precision)+0.05)").bind(&fixture.lease_until).execute(&mut *tx).await?;
+		sqlx::query(
+			"SELECT pg_catalog.pg_sleep(greatest(0::double precision,extract(epoch FROM \
+			(($1::text)::timestamptz-clock_timestamp()))::double precision)+0.05)",
+		)
+		.bind(&fixture.lease_until)
+		.execute(&mut *tx)
+		.await?;
 		let expired: bool = sqlx::query_scalar("SELECT clock_timestamp()>=($1::text)::timestamptz")
 			.bind(&fixture.lease_until)
 			.fetch_one(&mut *tx)

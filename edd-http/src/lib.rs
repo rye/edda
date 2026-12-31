@@ -316,9 +316,9 @@ pub async fn serve_transport(
 			break;
 		}
 		tokio::select! {
-			changed=shutdown.changed()=>{if changed.is_err()||*shutdown.borrow(){break;}}
-			Some(_)=children.join_next(),if !children.is_empty()=>{}
-			accepted=listener.accept()=>{
+			changed = shutdown.changed() => {if changed.is_err()||*shutdown.borrow(){break;}}
+			Some(_) = children.join_next(), if !children.is_empty() => {}
+			accepted = listener.accept() => {
 				let (stream, peer) = match accepted {
 					Ok(connection) => connection,
 					Err(error) => {
@@ -326,22 +326,22 @@ pub async fn serve_transport(
 						continue;
 					}
 				};
-				let Ok(permit)=Arc::clone(&slots).try_acquire_owned()else{drop(stream);tokio::time::sleep(limits.overload_backoff).await;continue;};
-				let app=app.clone();
-				let tls=tls.clone();
-				let mut shutdown=shutdown.clone();
-				let deadline=limits.connection_lifetime.map(|d|tokio::time::Instant::now()+d);
+				let Ok(permit) = Arc::clone(&slots).try_acquire_owned()else{drop(stream);tokio::time::sleep(limits.overload_backoff).await;continue;};
+				let app = app.clone();
+				let tls = tls.clone();
+				let mut shutdown = shutdown.clone();
+				let deadline = limits.connection_lifetime.map(|d|tokio::time::Instant::now()+d);
 				children.spawn(async move {
-					if let Some(tls)=tls {
-						let until=tokio::time::Instant::now()+tls.handshake_timeout;
-						let until=deadline.map_or(until,|deadline|deadline.min(until));
-						let handshake=tokio::select! {
-							result=tokio::time::timeout_at(until,tls.acceptor.accept(stream))=>result,
-							()=stopping(&mut shutdown)=>return,
+					if let Some(tls) = tls {
+						let until = tokio::time::Instant::now()+tls.handshake_timeout;
+						let until = deadline.map_or(until, |deadline|deadline.min(until));
+						let handshake = tokio::select! {
+							result = tokio::time::timeout_at(until, tls.acceptor.accept(stream)) => result,
+							() = stopping(&mut shutdown) => return,
 						};
-						if let Ok(Ok(stream))=handshake {connection((stream,peer),permit,app,limits,shutdown,deadline).await;}
+						if let Ok(Ok(stream)) = handshake {connection((stream, peer), permit, app, limits, shutdown, deadline).await;}
 					} else {
-						connection((stream,peer),permit,app,limits,shutdown,deadline).await;
+						connection((stream, peer), permit, app, limits, shutdown, deadline).await;
 					}
 				});
 			}
@@ -414,11 +414,11 @@ async fn drive_http<I: Read + Write + Unpin + Send + 'static>(
 		}
 		Shutdown::Graceful(drain) => {
 			tokio::select! {
-				()=async {if let Some(deadline)=deadline{let _=tokio::time::timeout_at(deadline,&mut connection).await;}else{let _=(&mut connection).await;}}=>{}
-				()=stopping(&mut shutdown)=>{
+				() = async {if let Some(deadline) = deadline{let _ = tokio::time::timeout_at(deadline, &mut connection).await;}else{let _ = (&mut connection).await;}} => {}
+				() = stopping(&mut shutdown) => {
 					connection.as_mut().graceful_shutdown();
-					let until=tokio::time::Instant::now()+drain;
-					let _=tokio::time::timeout_at(deadline.map_or(until,|deadline|deadline.min(until)),&mut connection).await;
+					let until = tokio::time::Instant::now()+drain;
+					let _ = tokio::time::timeout_at(deadline.map_or(until, |deadline|deadline.min(until)), &mut connection).await;
 				}
 			}
 		}

@@ -120,7 +120,17 @@ impl Client {
 			output,
 			id: 0,
 		};
-		let initialized=client.request("initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"edd-rust-bridge-check","version":"1"}}),Duration::from_secs(5)).await?;
+		let initialized = client
+			.request(
+				"initialize",
+				json!({
+					"protocolVersion":"2025-11-25",
+					"capabilities":{},
+					"clientInfo":{"name":"edd-rust-bridge-check","version":"1"}
+				}),
+				Duration::from_secs(5),
+			)
+			.await?;
 		ensure!(
 			initialized["result"]["capabilities"].get("tools").is_some()
 				&& initialized["result"]["serverInfo"]["name"] == "edwin",
@@ -286,7 +296,28 @@ pub(crate) fn summary(context: &Value, wait: &Value) -> Result<Value> {
 		.as_str()
 		.filter(|v| ["deadline", "limit", "lagged", "disconnected"].contains(v))
 		.context("event wait returned an unknown stop reason")?;
-	let result = json!({"status":"passed","tools":TOOLS.len(),"context":{"system_name":text(&location["system_name"],128),"system_address":address(&location["system_address"]),"processed_through":context["processed_through"].as_u64(),"location_observed_at":timestamp(&location["observed_at"]),"transport_gap":context["transport_gap"].as_bool()},"wait":{"after_sequence":wait["after_sequence"].as_u64(),"events":events.iter().map(|event|json!({"kind":text(&event["kind"],64),"summary":text(&event["summary"],512),"sequence":event["sequence"].as_u64(),"observed_at":timestamp(&event["observed_at"])})).collect::<Vec<_>>(),"stop_reason":stop,"dropped":wait["dropped"].as_u64()}});
+	let result = json!({
+		"status":"passed",
+		"tools":TOOLS.len(),
+		"context":{
+			"system_name":text(&location["system_name"],128),
+			"system_address":address(&location["system_address"]),
+			"processed_through":context["processed_through"].as_u64(),
+			"location_observed_at":timestamp(&location["observed_at"]),
+			"transport_gap":context["transport_gap"].as_bool()
+		},
+		"wait":{
+			"after_sequence":wait["after_sequence"].as_u64(),
+			"events":events.iter().map(|event|json!({
+				"kind":text(&event["kind"],64),
+				"summary":text(&event["summary"],512),
+				"sequence":event["sequence"].as_u64(),
+				"observed_at":timestamp(&event["observed_at"])
+			})).collect::<Vec<_>>(),
+			"stop_reason":stop,
+			"dropped":wait["dropped"].as_u64()
+		}
+	});
 	ensure!(
 		serde_json::to_vec(&result)?.len() <= 32768,
 		"maintenance summary exceeds output limit"

@@ -165,7 +165,8 @@ async fn evicted_body_composition_does_not_fall_back_to_conflicting_snapshot() -
 	// Restore only the losing source to prove its composition cannot leak in.
 	let restored = load_tier(&mut db, &second.0, DetailTier::BodyMaterials).await?;
 	let retained_percent: f64 = sqlx::query_scalar(
-		"SELECT percent FROM edda_catalog.body_material_observation WHERE artifact_key=$1 AND material_key='polonium'",
+		"SELECT percent FROM edda_catalog.body_material_observation \
+		WHERE artifact_key=$1 AND material_key='polonium'",
 	)
 	.bind(restored.artifact_key)
 	.fetch_one(&mut db)
@@ -208,7 +209,8 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 			load_tier(&mut db, &materials.0, DetailTier::BodyMaterials).await?;
 		}
 		let retained: i64 = sqlx::query_scalar(
-			"SELECT count(*) FROM edda_catalog.body_material_observation WHERE material_key='polonium'",
+			"SELECT count(*) FROM edda_catalog.body_material_observation \
+			WHERE material_key='polonium'",
 		)
 		.fetch_one(&mut db)
 		.await?;
@@ -241,7 +243,8 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 			body["body"]["material_status"]
 		);
 		let proofs: Vec<Option<String>> = sqlx::query_scalar(
-			"SELECT normalized_body_sha256 FROM edda_catalog.body_observation ORDER BY artifact_key",
+			"SELECT normalized_body_sha256 \
+			FROM edda_catalog.body_observation ORDER BY artifact_key",
 		)
 		.fetch_all(&mut db)
 		.await?;
@@ -273,7 +276,8 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 				.await?;
 		ensure!(retained == 0, "material eviction retained composition rows");
 		let after: Vec<Option<String>> = sqlx::query_scalar(
-			"SELECT normalized_body_sha256 FROM edda_catalog.body_observation ORDER BY artifact_key",
+			"SELECT normalized_body_sha256 \
+			FROM edda_catalog.body_observation ORDER BY artifact_key",
 		)
 		.fetch_all(&mut db)
 		.await?;

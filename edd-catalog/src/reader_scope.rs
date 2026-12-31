@@ -183,7 +183,13 @@ ORDER BY r.oid LIMIT 65
 	.fetch_one(&mut *tx)
 	.await?;
 	ensure!(!wrong_mode, "public reader requires origin session mode");
-	let role_delegation:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE member::bigint=ANY($1::bigint[]) AND admin_option)").bind(&ids).fetch_one(&mut *tx).await?;
+	let role_delegation: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE \
+		member::bigint=ANY($1::bigint[]) AND admin_option)",
+	)
+	.bind(&ids)
+	.fetch_one(&mut *tx)
+	.await?;
 	ensure!(
 		!role_delegation,
 		"public reader can delegate role memberships"

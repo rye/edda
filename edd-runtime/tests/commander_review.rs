@@ -40,7 +40,13 @@ async fn fixture() -> Result<Fixture> {
 	let roles = CommanderRoles::with_prefix(database.name());
 	configure_commander_profile(&mut admin, &profile, &roles).await?;
 	let login = format!("{}_review", database.name());
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}",roles.reader))).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+		NOBYPASSRLS;GRANT {} TO {login}",
+		roles.reader
+	)))
+	.execute(&mut admin)
+	.await?;
 	let mut reader = PgConnection::connect_with(&database.options().username(&login)).await?;
 	verify_commander_service(&mut reader, CommanderCapability::Reader).await?;
 	Ok(Fixture {
@@ -99,8 +105,22 @@ async fn startup_refuses_elevated_attributes_on_the_settable_bound_capability() 
 async fn startup_audits_dormant_private_grants_on_a_noninherited_settable_capability() -> Result<()>
 {
 	let mut f = fixture().await?;
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE;GRANT USAGE ON SCHEMA edda_commander TO {};GRANT SELECT ON edda_commander.active_context TO {};GRANT EXECUTE ON FUNCTION edda_commander.configuration_status() TO {};GRANT SELECT(event_id) ON edda_commander.raw_index TO {}",f.roles.reader,f.login,f.login,f.login,f.login,f.roles.reader))).execute(&mut f.admin).await?;
-	let effective: bool = sqlx::query_scalar("SELECT pg_catalog.has_column_privilege(current_user,'edda_commander.raw_index','event_id','SELECT')").fetch_one(&mut f.reader).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"GRANT {} TO {} WITH INHERIT FALSE, \
+		SET TRUE;GRANT USAGE ON SCHEMA edda_commander TO {};GRANT \
+		SELECT ON edda_commander.active_context TO {};GRANT EXECUTE ON FUNCTION \
+		edda_commander.configuration_status() TO {};GRANT SELECT(event_id) ON \
+		edda_commander.raw_index TO {}",
+		f.roles.reader, f.login, f.login, f.login, f.login, f.roles.reader
+	)))
+	.execute(&mut f.admin)
+	.await?;
+	let effective: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.has_column_privilege(current_user,'edda_commander.raw_index',\
+		'event_id','SELECT')",
+	)
+	.fetch_one(&mut f.reader)
+	.await?;
 	ensure!(
 		!effective,
 		"regression fixture accidentally inherited the private grant"
@@ -136,7 +156,16 @@ async fn startup_audits_dormant_private_grants_on_a_noninherited_settable_capabi
 async fn startup_refuses_dormant_function_delegation_outside_managed_namespaces() -> Result<()> {
 	let mut f = fixture().await?;
 	let target = format!("{}_recipient", f.login);
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {target} NOLOGIN;CREATE SCHEMA edd_unrelated;CREATE FUNCTION edd_unrelated.ordinary() RETURNS int LANGUAGE sql AS 'SELECT 1';REVOKE ALL ON FUNCTION edd_unrelated.ordinary() FROM PUBLIC;GRANT EXECUTE ON FUNCTION edd_unrelated.ordinary() TO {} WITH GRANT OPTION",f.roles.reader))).execute(&mut f.admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {target} NOLOGIN;CREATE SCHEMA edd_unrelated;CREATE FUNCTION \
+		edd_unrelated.ordinary() RETURNS int LANGUAGE sql AS 'SELECT 1';REVOKE ALL ON \
+		FUNCTION edd_unrelated.ordinary() \
+		FROM PUBLIC;GRANT EXECUTE ON FUNCTION edd_unrelated.ordinary() TO {} WITH GRANT \
+		OPTION",
+		f.roles.reader
+	)))
+	.execute(&mut f.admin)
+	.await?;
 	let usage: bool = sqlx::query_scalar(
 		"SELECT pg_catalog.has_schema_privilege(current_user,'edd_unrelated','USAGE')",
 	)

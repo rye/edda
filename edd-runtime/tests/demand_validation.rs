@@ -20,8 +20,22 @@ async fn permits_insert(
 	principal: &str,
 ) -> Result<bool> {
 	let mut tx = cache.begin().await?;
-	let accepted = sqlx::query("INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,policy_revision,required_generation,frozen_policy,systems,reserved_bytes,expires_at,state,phase) VALUES($1,$2,$3,$4,1,0,$5,'{}'::numeric[],2097152,clock_timestamp()+interval '30 seconds',$6,'waiting_for_source')")
-        .bind(id).bind(principal).bind(request).bind("a".repeat(64)).bind(frozen_policy).bind(state).execute(&mut *tx).await.is_ok();
+	let accepted = sqlx::query(
+		"INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,\
+		policy_revision,required_generation,frozen_policy,systems,reserved_bytes,\
+		expires_at,state,phase) \
+		VALUES($1,$2,$3,$4,1,0,$5,'{}'::numeric[],2097152,clock_timestamp()+interval \
+		'30 seconds',$6,'waiting_for_source')",
+	)
+	.bind(id)
+	.bind(principal)
+	.bind(request)
+	.bind("a".repeat(64))
+	.bind(frozen_policy)
+	.bind(state)
+	.execute(&mut *tx)
+	.await
+	.is_ok();
 	tx.rollback().await?;
 	Ok(accepted)
 }
@@ -153,7 +167,9 @@ async fn restricted_demand_insert_requires_typed_bounded_active_intent() -> Resu
 		.execute(&mut cache)
 		.await?;
 	sqlx::query(
-		"UPDATE edda_cache.demand SET expires_at=clock_timestamp()-interval '2 hours' WHERE id=$1",
+		"UPDATE edda_cache.demand \
+		SET expires_at=clock_timestamp()-interval '2 hours' \
+		WHERE id=$1",
 	)
 	.bind(&demand_id)
 	.execute(&mut admin)

@@ -256,7 +256,10 @@ impl PreparedSource {
 				s.provider == manifest["source"],
 				"prepared source provider mismatch"
 			);
-			let address=s.system_address.context("prepared work requires exact known game identities; unresolved sources need operator reconciliation")?;
+			let address = s.system_address.context(
+				"prepared work requires exact known game identities; unresolved sources need \
+				operator reconciliation",
+			)?;
 			ensure!(
 				systems.insert(address) && systems.len() <= 64,
 				"duplicate or excessive prepared system scope"

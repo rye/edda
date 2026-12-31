@@ -412,9 +412,18 @@ fn audited_pool(options: PgConnectOptions) -> PgPool {
 }
 
 async fn verify_legacy_galaxy_reader(db: &mut sqlx::PgConnection) -> Result<()> {
-	let unsafe_function: bool = sqlx::query_scalar("WITH RECURSIVE reachable(oid) AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN(current_user,session_user) UNION SELECT m.roleid FROM pg_catalog.pg_auth_members m JOIN reachable r ON m.member=r.oid) SELECT EXISTS(SELECT 1 FROM reachable r JOIN pg_catalog.pg_roles role ON role.oid=r.oid CROSS JOIN pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_galaxy' AND p.prosecdef AND pg_catalog.has_function_privilege(role.rolname,p.oid,'EXECUTE'))")
-		.fetch_one(db)
-		.await?;
+	let unsafe_function: bool = sqlx::query_scalar(
+		"WITH RECURSIVE reachable(oid) \
+		AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN(current_user,\
+		session_user) UNION SELECT m.roleid FROM pg_catalog.pg_auth_members m JOIN \
+		reachable r ON m.member=r.oid) \
+		SELECT EXISTS(SELECT 1 FROM reachable r JOIN pg_catalog.pg_roles role ON \
+		role.oid=r.oid CROSS JOIN pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON \
+		n.oid=p.pronamespace WHERE n.nspname='edda_galaxy' AND p.prosecdef AND \
+		pg_catalog.has_function_privilege(role.rolname,p.oid,'EXECUTE'))",
+	)
+	.fetch_one(db)
+	.await?;
 	anyhow::ensure!(!unsafe_function, "galaxy reader definer capability refused");
 	Ok(())
 }

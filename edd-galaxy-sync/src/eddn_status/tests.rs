@@ -211,7 +211,8 @@ async fn hostile_outcomes_are_stored_or_dropped_without_blocking_status() -> any
 	publisher.observe(6, observe_envelope(None), &json!({"sequence":6}));
 	publisher.publish(&mut db, 6, |_| (6, None)).await;
 	let newest: i64 = sqlx::query_scalar(
-		"SELECT max(sequence) FROM edda_galaxy.eddn_recent_outcome WHERE host = $1 AND root = $2",
+		"SELECT max(sequence) FROM edda_galaxy.eddn_recent_outcome \
+		WHERE host = $1 AND root = $2",
 	)
 	.bind(&host)
 	.bind(&root)

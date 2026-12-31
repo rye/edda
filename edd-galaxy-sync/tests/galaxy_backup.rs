@@ -83,7 +83,8 @@ async fn contents(db: &mut PgConnection) -> Result<BTreeMap<String, String>> {
 	.await?;
 	for table in tables {
 		let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-			"SELECT coalesce(string_agg(t::text, E'\\n' ORDER BY t::text), '') FROM {table} AS t"
+			"SELECT coalesce(string_agg(t::text, E'\\n' ORDER BY t::text), '') \
+			FROM {table} AS t"
 		)))
 		.fetch_one(&mut *db)
 		.await?

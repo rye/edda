@@ -158,7 +158,12 @@ impl Fixture {
 			"api_authority",
 			"pending_receipt",
 		] {
-			let rows:Vec<Value>=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text"))).fetch_all(&mut self.db).await?;
+			let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+				"SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t \
+				ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text"
+			)))
+			.fetch_all(&mut self.db)
+			.await?;
 			body.insert(table.into(), Value::Array(rows));
 		}
 		for table in ["generation_policy", "physical_rebind"] {
@@ -167,7 +172,12 @@ impl Fixture {
 				.fetch_one(&mut self.db)
 				.await?;
 			if present {
-				let rows:Vec<Value>=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::text"))).fetch_all(&mut self.db).await?;
+				let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+					"SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t \
+					ORDER BY pg_catalog.to_jsonb(t)::text"
+				)))
+				.fetch_all(&mut self.db)
+				.await?;
 				body.insert(table.into(), Value::Array(rows));
 			}
 		}
@@ -382,7 +392,15 @@ async fn oversized_checkpoint_is_rejected_by_inventory_before_sql_payload_alloca
 	let mut f = Fixture::new(false).await?;
 	let raw = f.raw()?;
 	let invalid = vec![b'x'; 8192];
-	sqlx::query("UPDATE edda_commander.checkpoint SET state_bytes=$2,state_sha256=pg_catalog.encode(pg_catalog.sha256($2),'hex') WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(f.active.to_string()).bind(invalid).execute(&mut f.db).await?;
+	sqlx::query(
+		"UPDATE edda_commander.checkpoint \
+		SET state_bytes=$2,state_sha256=pg_catalog.encode(pg_catalog.sha256($2),'hex') \
+		WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(f.active.to_string())
+	.bind(invalid)
+	.execute(&mut f.db)
+	.await?;
 	let before = f.body().await?;
 	// Log only this owned synthetic operator's reads. The mutation/bind carrying
 	// checkpoint bytes happened before logging; no private content is emitted.
@@ -539,7 +557,14 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 		&[target],
 	)
 	.await?;
-	let metadata:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' FROM edda_commander.checkpoint c WHERE generation_id=$1::text::uuid").bind(target.to_string()).fetch_one(&mut f.db).await?;
+	let metadata: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' \
+		FROM edda_commander.checkpoint c \
+		WHERE generation_id=$1::text::uuid",
+	)
+	.bind(target.to_string())
+	.fetch_one(&mut f.db)
+	.await?;
 	let receipt = edd_runtime::commander_lifecycle::commander_reclaim_generation_checkpoints(
 		&mut f.db,
 		&f.root,
@@ -553,12 +578,26 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 			&& receipt["generation_identities_deleted"] == false
 			&& receipt["raw_records_deleted"] == false
 	);
-	let after:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' FROM edda_commander.checkpoint c WHERE generation_id=$1::text::uuid").bind(target.to_string()).fetch_one(&mut f.db).await?;
+	let after: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' \
+		FROM edda_commander.checkpoint c \
+		WHERE generation_id=$1::text::uuid",
+	)
+	.bind(target.to_string())
+	.fetch_one(&mut f.db)
+	.await?;
 	ensure!(
 		after == metadata,
 		"pruning changed retained checkpoint metadata"
 	);
-	let pruned:bool=sqlx::query_scalar("SELECT state_bytes IS NULL AND payload_state='pruned' FROM edda_commander.checkpoint WHERE generation_id=$1::text::uuid").bind(target.to_string()).fetch_one(&mut f.db).await?;
+	let pruned: bool = sqlx::query_scalar(
+		"SELECT state_bytes IS NULL AND payload_state='pruned' \
+		FROM edda_commander.checkpoint \
+		WHERE generation_id=$1::text::uuid",
+	)
+	.bind(target.to_string())
+	.fetch_one(&mut f.db)
+	.await?;
 	ensure!(pruned);
 	ensure!(
 		read_generation(&mut f.db, target).await.is_err(),
@@ -792,7 +831,12 @@ async fn lifecycle_ports_refuse_runtime_roles_downscoped_operators_and_untrusted
 				edd_runtime::CommanderCapability::Interest => "interest",
 			}
 		);
-		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {role} TO {login}"))).execute(&mut f.db).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+			"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+			NOBYPASSRLS;GRANT {role} TO {login}"
+		)))
+		.execute(&mut f.db)
+		.await?;
 		let mut service =
 			PgConnection::connect_with(&f.database.options().username(&login)).await?;
 		edd_runtime::verify_commander_service(&mut service, capability).await?;
@@ -843,7 +887,20 @@ async fn lifecycle_ports_refuse_runtime_roles_downscoped_operators_and_untrusted
 	let login = format!("{}_life_untrusted", f.database.name());
 	// The deliberate owning test definer supplies trusted current_user while
 	// the real connected session remains untrusted. It does not publish grants.
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;CREATE SCHEMA lifecycle_review;CREATE FUNCTION lifecycle_review.check_operator(enforce boolean,p jsonb) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$BEGIN IF enforce THEN PERFORM edda_commander.generation_configure(p);END IF;RETURN current_user<>session_user;END;$$;REVOKE ALL ON FUNCTION lifecycle_review.check_operator(boolean,jsonb) FROM PUBLIC;GRANT USAGE ON SCHEMA lifecycle_review TO {login};GRANT EXECUTE ON FUNCTION lifecycle_review.check_operator(boolean,jsonb) TO {login}"))).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+		NOBYPASSRLS;CREATE SCHEMA lifecycle_review;CREATE FUNCTION \
+		lifecycle_review.check_operator(enforce boolean,p jsonb) RETURNS boolean \
+		LANGUAGE plpgsql SECURITY DEFINER \
+		SET search_path=pg_catalog,pg_temp AS $$BEGIN IF enforce THEN PERFORM \
+		edda_commander.generation_configure(p);END IF;RETURN \
+		current_user<>session_user;END;$$;REVOKE ALL ON FUNCTION \
+		lifecycle_review.check_operator(boolean,jsonb) \
+		FROM PUBLIC;GRANT USAGE ON SCHEMA lifecycle_review TO {login};GRANT EXECUTE ON \
+		FUNCTION lifecycle_review.check_operator(boolean,jsonb) TO {login}"
+	)))
+	.execute(&mut f.db)
+	.await?;
 	let mut service = PgConnection::connect_with(&f.database.options().username(&login)).await?;
 	let distinct: bool = sqlx::query_scalar("SELECT lifecycle_review.check_operator(false,$1)")
 		.bind(&value)

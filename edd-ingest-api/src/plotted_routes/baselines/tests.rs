@@ -330,7 +330,8 @@ async fn a_catalog_that_is_not_whole_or_not_there_proves_no_absence() -> anyhow:
 	// receipt nor a receipt for a different number of batches proves EOF.
 	for sql in [
 		"DELETE FROM galaxy.progress WHERE task LIKE 'verified-stream %'",
-		"INSERT INTO galaxy.progress (task, step, done_at) VALUES ('verified-stream fixture', 2, '2025-07-01')",
+		"INSERT INTO galaxy.progress (task, step, done_at) \
+		VALUES ('verified-stream fixture', 2, '2025-07-01')",
 	] {
 		sqlx::query(sql).execute(&mut catalog.db).await?;
 		let read = catalog
@@ -341,7 +342,8 @@ async fn a_catalog_that_is_not_whole_or_not_there_proves_no_absence() -> anyhow:
 	}
 	// A batch of the dump is missing.
 	sqlx::query(
-		"INSERT INTO galaxy.progress (task, step, done_at) VALUES ('load', 2, '2025-07-01')",
+		"INSERT INTO galaxy.progress (task, step, done_at) \
+		VALUES ('load', 2, '2025-07-01')",
 	)
 	.execute(&mut catalog.db)
 	.await?;

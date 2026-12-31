@@ -200,7 +200,12 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	);
 	edd_ingestion::release_resources(&mut runtime, expired_id).await?;
 	edd_ingestion::observe_resources(&mut admin).await?;
-	sqlx::query("UPDATE edda_ingestion.resource_observation SET observed_at=clock_timestamp()-interval '301 seconds'").execute(&mut admin).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.resource_observation \
+		SET observed_at=clock_timestamp()-interval '301 seconds'",
+	)
+	.execute(&mut admin)
+	.await?;
 	ensure!(
 		edd_ingestion::resource_admission(&mut runtime, edd_ingestion::ResourceGrowth::default())
 			.await?
@@ -214,7 +219,8 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	));
 	edd_ingestion::observe_resources(&mut admin).await?;
 	sqlx::query(
-		"UPDATE edda_ingestion.resource_observation SET pg_started_at=pg_started_at-interval '1 second'",
+		"UPDATE edda_ingestion.resource_observation \
+		SET pg_started_at=pg_started_at-interval '1 second'",
 	)
 	.execute(&mut admin)
 	.await?;

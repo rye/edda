@@ -117,10 +117,13 @@ impl IsolatedDatabase {
 	pub async fn wait_until_gone(&self, application: &str) -> Result<()> {
 		let mut db = self.connect().await?;
 		let deadline = Instant::now() + Duration::from_secs(10);
-		while sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=pg_catalog.current_database() AND application_name=$1)")
-			.bind(application)
-			.fetch_one(&mut db)
-			.await?
+		while sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE \
+			datname=pg_catalog.current_database() AND application_name=$1)",
+		)
+		.bind(application)
+		.fetch_one(&mut db)
+		.await?
 		{
 			ensure!(
 				Instant::now() < deadline,

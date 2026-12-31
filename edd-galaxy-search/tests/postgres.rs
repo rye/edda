@@ -433,7 +433,8 @@ async fn untouched_bodies_and_unreported_pads() -> Result<()> {
 	assert_eq!(station_names(&found), ["Port"]);
 	// Without a report the type decides.
 	sqlx::raw_sql(
-		"UPDATE galaxy.station SET small_pads = NULL, medium_pads = NULL, large_pads = NULL",
+		"UPDATE galaxy.station \
+		SET small_pads = NULL, medium_pads = NULL, large_pads = NULL",
 	)
 	.execute(&mut *db)
 	.await?;
@@ -999,7 +1000,8 @@ async fn reads_give_everything() -> Result<()> {
 async fn changes_compare_before_with_now() -> Result<()> {
 	let mut galaxy = Galaxy::new(&example()).await?;
 	let ago: String = sqlx::query_scalar(
-		"SELECT to_char((now() - interval '5 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+		"SELECT to_char((now() - interval '5 hours') AT TIME ZONE 'UTC', \
+		'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
 	)
 	.fetch_one(&mut galaxy.db)
 	.await?;

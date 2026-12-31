@@ -25,7 +25,12 @@ async fn public_provenance_excludes_private_selection_metadata_and_legacy_rows()
 	m["source_label"] = json!("PRIVATE commander note");
 	m["local_path"] = json!("PRIVATE/local/raw");
 	m["coverage"]["reason"] = json!("PRIVATE selection rationale");
-	m["regional_acquisition"] = json!({"method":"edsm_public_api","retrieved_at":"2026-01-01T00:00:00Z","selected_systems":1,"center":"PRIVATE"});
+	m["regional_acquisition"] = json!({
+		"method":"edsm_public_api",
+		"retrieved_at":"2026-01-01T00:00:00Z",
+		"selected_systems":1,
+		"center":"PRIVATE"
+	});
 	std::fs::write(&path, serde_json::to_vec(&m)?)?;
 	let receipt = edd_catalog::load_extract(&mut db, &source.0).await?;
 	let manifest: Value = sqlx::query_scalar("SELECT manifest FROM edda_catalog.source_artifact")
@@ -44,7 +49,16 @@ async fn public_provenance_excludes_private_selection_metadata_and_legacy_rows()
 			&& manifest["public_manifest_version"] == 1
 	);
 	let mut tx = db.begin().await?;
-	ensure!(sqlx::query("UPDATE edda_catalog.source_artifact SET manifest=manifest||'{\"center_ly\":{\"x\":1122}}'::jsonb").execute(&mut *tx).await.is_err(),"direct write bypassed public metadata boundary");
+	ensure!(
+		sqlx::query(
+			"UPDATE edda_catalog.source_artifact \
+			SET manifest=manifest||'{\"center_ly\":{\"x\":1122}}'::jsonb"
+		)
+		.execute(&mut *tx)
+		.await
+		.is_err(),
+		"direct write bypassed public metadata boundary"
+	);
 	tx.rollback().await?;
 	// Simulate a pre-migration row in this disposable DB, then prove cleanup.
 	sqlx::query("ALTER TABLE edda_catalog.source_artifact DROP CONSTRAINT public_manifest_only")

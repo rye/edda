@@ -34,7 +34,8 @@ fn poison(number: u64) -> Value {
 async fn refuse(fixture: &mut Fixture) -> Result<()> {
 	sql(
 		fixture,
-		"ALTER TABLE galaxy.system ADD CONSTRAINT refuse CHECK (population IS DISTINCT FROM 13)",
+		"ALTER TABLE galaxy.system ADD CONSTRAINT refuse CHECK (population IS DISTINCT \
+		FROM 13)",
 	)
 	.await
 }

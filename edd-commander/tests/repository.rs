@@ -103,7 +103,14 @@ async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() ->
 	ensure!(
 		!text.contains("FutureOpaque") && !text.contains("literal_nul") && !text.contains("huge")
 	);
-	let raw_columns:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_commander' AND a.attname IN ('raw_line','payload','raw_content'))").fetch_one(&mut db).await?;
+	let raw_columns: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c \
+		ON c.oid=a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE \
+		n.nspname='edda_commander' AND a.attname IN ('raw_line','payload',\
+		'raw_content'))",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(!raw_columns);
 	let mut conflict = descriptor.clone();
 	conflict.sha256 = "f".repeat(64);

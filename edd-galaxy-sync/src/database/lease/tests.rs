@@ -24,7 +24,8 @@ async fn expiry_takeover_rejects_stale_writers() -> Result<()> {
 	let mut writing = first.begin().await?;
 	former.check(&mut writing).await?;
 	sqlx::query(
-		"UPDATE edda_galaxy.maintenance_lease SET expires_at = clock_timestamp() - interval '1 second'",
+		"UPDATE edda_galaxy.maintenance_lease \
+		SET expires_at = clock_timestamp() - interval '1 second'",
 	)
 	.execute(&mut second)
 	.await?;
@@ -99,7 +100,8 @@ async fn only_the_lease_holder_takes_fresh_requests_once() -> Result<()> {
 /// Tier, outcome, reason and attempts, in the order of the queue.
 async fn queue(db: &mut Connection) -> Result<Vec<(String, Option<String>, Option<String>, i16)>> {
 	Ok(sqlx::query_as(
-		"SELECT tier, outcome, reason, attempts FROM edda_galaxy.spansh_request ORDER BY requested_at",
+		"SELECT tier, outcome, reason, attempts \
+		FROM edda_galaxy.spansh_request ORDER BY requested_at",
 	)
 	.fetch_all(db)
 	.await?)
@@ -171,7 +173,8 @@ async fn a_queue_keeps_its_order_and_outlives_its_worker() -> Result<()> {
 	);
 	// A new request starts from the beginning.
 	sqlx::query(
-		"UPDATE edda_galaxy.spansh_request SET requested_at = clock_timestamp() WHERE tier <> 'day'",
+		"UPDATE edda_galaxy.spansh_request \
+		SET requested_at = clock_timestamp() WHERE tier <> 'day'",
 	)
 	.execute(&mut db)
 	.await?;

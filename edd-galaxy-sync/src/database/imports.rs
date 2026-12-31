@@ -14,9 +14,15 @@ pub(crate) struct ImportKey {
 
 impl ImportKey {
 	async fn lock(&self, db: &mut Connection) -> Result<()> {
-		sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,$2::text,$3::text)::text, 42))")
-			.bind(&self.root).bind(&self.scope_hash).bind(&self.source)
-			.execute(db).await?;
+		sqlx::query(
+			"SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,\
+			$2::text,$3::text)::text, 42))",
+		)
+		.bind(&self.root)
+		.bind(&self.scope_hash)
+		.bind(&self.source)
+		.execute(db)
+		.await?;
 		Ok(())
 	}
 }

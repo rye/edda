@@ -14,7 +14,14 @@ use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 
 fn system(id: u64) -> Value {
-	json!({"system_address":id.to_string(),"name":format!("Synthetic {id}"),"position_ly":{"x":id,"y":0,"z":0},"bodies":[body(1,"Synthetic 1",json!([]),json!({"polonium":0.5}))],"observed_at":"2026-01-01T00:00:00Z","provider":"edsm"})
+	json!({
+		"system_address":id.to_string(),
+		"name":format!("Synthetic {id}"),
+		"position_ly":{"x":id,"y":0,"z":0},
+		"bodies":[body(1,"Synthetic 1",json!([]),json!({"polonium":0.5}))],
+		"observed_at":"2026-01-01T00:00:00Z",
+		"provider":"edsm"
+	})
 }
 fn request(ids: &[u64], tier: DetailTier) -> Request {
 	Request {
@@ -42,7 +49,14 @@ async fn lease_expiry_during_checkpoint_rolls_back_completed_merge_and_attempt()
 	register_prepared_source(&mut db, &PreparedSource::inspect(&fixture.0)?).await?;
 	enqueue(&mut db, &request(&[42], DetailTier::BodyMaterials)).await?;
 	let lease = claim(&mut db, "checkpoint-worker", 1).await?.unwrap();
-	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.slow_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(1.2);RETURN NEW;END $$;CREATE TRIGGER slow_checkpoint BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION edda_ingestion.slow_checkpoint();").execute(&mut db).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_ingestion.slow_checkpoint() RETURNS trigger LANGUAGE \
+		plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(1.2);RETURN NEW;END $$;CREATE \
+		TRIGGER slow_checkpoint BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW \
+		WHEN (NEW.state='complete') EXECUTE FUNCTION edda_ingestion.slow_checkpoint();",
+	)
+	.execute(&mut db)
+	.await?;
 	ensure!(
 		finish(&mut db, &lease).await.is_err(),
 		"expired checkpoint was published"
@@ -144,7 +158,14 @@ async fn source_wait_coalescing_concurrent_claims_and_bounded_retries() -> Resul
 		retry(&mut db, &a, "duplicate").await.is_err(),
 		"stale retry overwrote job"
 	);
-	sqlx::query("UPDATE edda_ingestion.work SET available_at=clock_timestamp()-interval '1 second',priority=100 WHERE id=$1").bind(&a.job_id).execute(&mut db).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.work \
+		SET available_at=clock_timestamp()-interval '1 second',priority=100 \
+		WHERE id=$1",
+	)
+	.bind(&a.job_id)
+	.execute(&mut db)
+	.await?;
 	let next = claim(&mut db, "worker-c", 60).await?.unwrap();
 	ensure!(next.job_id == a.job_id && next.fence > a.fence);
 	ensure!(
@@ -203,21 +224,50 @@ async fn transient_interest_does_not_become_permanent_priority() -> Result<()> {
 	edd_ingestion::withdraw_interest(&mut db, &key_a).await?;
 	ensure!(scalar(&mut db, "SELECT priority::bigint FROM edda_ingestion.work").await? == 30);
 	edd_ingestion::withdraw_interest(&mut db, &key_b).await?;
-	ensure!(scalar(&mut db,"SELECT count(*) FROM edda_ingestion.work WHERE state='failed' AND last_error='interest_expired' AND priority=0").await?==1);
+	ensure!(
+		scalar(
+			&mut db,
+			"SELECT count(*) FROM edda_ingestion.work \
+			WHERE state='failed' AND last_error='interest_expired' \
+			AND priority=0"
+		)
+		.await?
+			== 1
+	);
 	let mut operator = r;
 	operator.priority = 10;
 	enqueue(&mut db, &operator).await?;
 	edd_ingestion::withdraw_interest(&mut db, &key_a).await?;
-	ensure!(scalar(&mut db,"SELECT count(*) FROM edda_ingestion.work WHERE state='queued' AND priority=10 AND base_priority=10 AND NOT interest_managed").await?==1,"operator demand inherited expired transient ownership");
+	ensure!(
+		scalar(
+			&mut db,
+			"SELECT count(*) FROM edda_ingestion.work \
+			WHERE state='queued' AND priority=10 AND base_priority=10 \
+			AND NOT interest_managed"
+		)
+		.await?
+			== 1,
+		"operator demand inherited expired transient ownership"
+	);
 	let request = request(&[43], DetailTier::BodyMaterials);
 	edd_ingestion::enqueue_interest(&mut db, &request, &key_a, 90, &expiry).await?;
 	sqlx::query(
-		"UPDATE edda_ingestion.work_interest SET expires_at=clock_timestamp()-interval '1 second'",
+		"UPDATE edda_ingestion.work_interest \
+		SET expires_at=clock_timestamp()-interval '1 second'",
 	)
 	.execute(&mut db)
 	.await?;
 	claim(&mut db, "worker", 60).await?;
-	ensure!(scalar(&mut db,"SELECT count(*) FROM edda_ingestion.work WHERE interest_managed AND state='failed' AND last_error='interest_expired'").await?==1);
+	ensure!(
+		scalar(
+			&mut db,
+			"SELECT count(*) FROM edda_ingestion.work \
+			WHERE interest_managed AND state='failed' \
+			AND last_error='interest_expired'"
+		)
+		.await?
+			== 1
+	);
 	Ok(())
 }
 
@@ -231,7 +281,15 @@ async fn merge_checkpoint_and_lease_expiry_are_atomic() -> Result<()> {
 	register_prepared_source(&mut db, &PreparedSource::inspect(&fixture.0)?).await?;
 	enqueue(&mut db, &request(&[42], DetailTier::BodyMaterials)).await?;
 	let lease = claim(&mut db, "worker-a", 1).await?.unwrap();
-	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.slow_merge() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.2); RETURN NEW; END $$; CREATE TRIGGER slow_merge AFTER INSERT ON edda_catalog.source_artifact FOR EACH ROW EXECUTE FUNCTION edda_ingestion.slow_merge();").execute(&mut db).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_ingestion.slow_merge() RETURNS trigger LANGUAGE plpgsql \
+		AS $$ BEGIN PERFORM pg_sleep(1.2); RETURN NEW; END $$; CREATE TRIGGER slow_merge \
+		AFTER \
+		INSERT ON edda_catalog.source_artifact FOR EACH ROW EXECUTE FUNCTION \
+		edda_ingestion.slow_merge();",
+	)
+	.execute(&mut db)
+	.await?;
 	ensure!(
 		finish(&mut db, &lease).await.is_err(),
 		"clock-frozen transaction accepted expired lease"
@@ -245,14 +303,24 @@ async fn merge_checkpoint_and_lease_expiry_are_atomic() -> Result<()> {
 	// Recovery detects the crash/expired attempt without trusting worker memory.
 	claim(&mut db, "worker-b", 60).await?;
 	sqlx::query(
-		"UPDATE edda_ingestion.work SET available_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+		"UPDATE edda_ingestion.work \
+		SET available_at=clock_timestamp()-interval '1 second' \
+		WHERE id=$1",
 	)
 	.bind(&lease.job_id)
 	.execute(&mut db)
 	.await?;
 	let recovered = claim(&mut db, "worker-b", 60).await?.unwrap();
 	ensure!(recovered.fence > lease.fence);
-	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.fail_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.state='complete' THEN RAISE EXCEPTION 'synthetic checkpoint failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_checkpoint BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW EXECUTE FUNCTION edda_ingestion.fail_checkpoint();").execute(&mut db).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_ingestion.fail_checkpoint() RETURNS trigger LANGUAGE \
+		plpgsql AS $$ BEGIN IF NEW.state='complete' THEN RAISE EXCEPTION \
+		'synthetic checkpoint failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER \
+		fail_checkpoint BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW EXECUTE \
+		FUNCTION edda_ingestion.fail_checkpoint();",
+	)
+	.execute(&mut db)
+	.await?;
 	ensure!(finish(&mut db, &recovered).await.is_err());
 	ensure!(
 		scalar(&mut db, "SELECT count(*) FROM edda_catalog.source_artifact").await? == 0,
@@ -349,7 +417,8 @@ async fn scoped_tiers_unknown_freshness_and_replaced_sources() -> Result<()> {
 	ensure!(
 		scalar(
 			&mut db,
-			"SELECT sum(attempts)::bigint FROM edda_ingestion.work WHERE state='waiting_for_source'"
+			"SELECT sum(attempts)::bigint FROM edda_ingestion.work \
+			WHERE state='waiting_for_source'"
 		)
 		.await?
 			== 0
@@ -376,7 +445,8 @@ async fn scoped_tiers_unknown_freshness_and_replaced_sources() -> Result<()> {
 	std::fs::write(&file, original)?;
 	register_prepared_source(&mut db, &PreparedSource::inspect(&fixture.0)?).await?;
 	sqlx::query(
-		"UPDATE edda_ingestion.work SET available_at=clock_timestamp()-interval '1 second'",
+		"UPDATE edda_ingestion.work \
+		SET available_at=clock_timestamp()-interval '1 second'",
 	)
 	.execute(&mut db)
 	.await?;

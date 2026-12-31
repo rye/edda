@@ -103,7 +103,8 @@ impl Inhabited {
 			return Ok(true);
 		}
 		let mut query = QueryBuilder::new(
-			"SELECT address, x, y, z, controlling_faction, power, power_state, population >= ",
+			"SELECT address, x, y, z, controlling_faction, power, power_state, population \
+			>= ",
 		);
 		query.push_bind(MANY);
 		query.push(" AND ARRAY[economy, second_economy] && ");
@@ -169,7 +170,8 @@ impl Inhabited {
 	/// search asks.
 	fn contacts(&self, systems: Vec<i64>) -> QueryBuilder<Postgres> {
 		let mut query = QueryBuilder::new(
-			"SELECT DISTINCT t.system_address FROM galaxy.station AS t WHERE t.system_address = ANY(",
+			"SELECT DISTINCT t.system_address FROM galaxy.station AS t \
+			WHERE t.system_address = ANY(",
 		);
 		query.push_bind(systems).push(") AND ").push(CONTACT);
 		self.politics.claim.push_owner(&mut query);

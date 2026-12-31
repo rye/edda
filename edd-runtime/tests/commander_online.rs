@@ -129,7 +129,13 @@ async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_w
 	let roles = CommanderRoles::with_prefix(database.name());
 	configure_commander_profile(&mut admin, &profile, &roles).await?;
 	let login = format!("{}_online", database.name());
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}",roles.ingest))).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+		NOBYPASSRLS;GRANT {} TO {login}",
+		roles.ingest
+	)))
+	.execute(&mut admin)
+	.await?;
 	let mut writer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	verify_commander_service(&mut writer, CommanderCapability::Ingest).await?;
 	let root = cluster.root().join("raw");
@@ -294,7 +300,13 @@ async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_w
 				== 600,
 		"recovery/reduction duplicated raw facts"
 	);
-	let descriptor = json!({"kind":"batch","key":format!("{}.json",uuid::Uuid::new_v4()),"sha256":"0".repeat(64),"bytes":100,"records":1});
+	let descriptor = json!({
+		"kind":"batch",
+		"key":format!("{}.json",uuid::Uuid::new_v4()),
+		"sha256":"0".repeat(64),
+		"bytes":100,
+		"records":1
+	});
 	let metadata = vec![record_metadata(&record(601), 0)?];
 	ensure!(
 		index_artifact(
@@ -476,7 +488,15 @@ async fn failed_authority_binding_leaves_an_immutable_legacy_refusal_marker() ->
 	let generation = new_generation(&mut admin, 1, 1).await?;
 	replay_generation(&mut admin, &root, generation, 60).await?;
 	activate_runtime_generation(&mut admin, generation, None).await?;
-	sqlx::raw_sql("CREATE FUNCTION public.refuse_authority() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned fixture bind failure';END $$;CREATE TRIGGER refuse_authority BEFORE INSERT ON edda_commander.api_authority FOR EACH ROW EXECUTE FUNCTION public.refuse_authority()").execute(&mut admin).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION public.refuse_authority() RETURNS trigger LANGUAGE plpgsql AS $$ \
+		BEGIN RAISE EXCEPTION 'owned fixture bind failure';END $$;CREATE TRIGGER \
+		refuse_authority BEFORE \
+		INSERT ON edda_commander.api_authority FOR EACH ROW EXECUTE FUNCTION \
+		public.refuse_authority()",
+	)
+	.execute(&mut admin)
+	.await?;
 	ensure!(
 		prepare_api(&mut admin, &root, 60).await.is_err(),
 		"injected bind failure was ignored"

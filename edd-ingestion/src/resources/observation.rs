@@ -116,14 +116,29 @@ impl ResourcePolicy {
 /// settings, the data directory can't be found on this machine, or a tablespace is on another
 /// volume. It also fails on systems other than Unix.
 pub async fn local_resource_identity(db: &mut PgConnection) -> Result<HostIdentity> {
-	let row=sqlx::query("SELECT inet_server_addr() IS NULL AS unix_socket,current_setting('data_directory') AS data_directory,(SELECT system_identifier::text FROM pg_catalog.pg_control_system()) AS system_identifier").fetch_one(&mut *db).await?;
+	let row = sqlx::query(
+		"SELECT inet_server_addr() IS NULL AS unix_socket,\
+		current_setting('data_directory') AS data_directory,(SELECT \
+		system_identifier::text FROM pg_catalog.pg_control_system()) \
+		AS system_identifier",
+	)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		row.get::<bool, _>("unix_socket"),
 		"remote/TCP PostgreSQL filesystem headroom is unknown"
 	);
 	let directory = std::fs::canonicalize(row.get::<String, _>("data_directory"))?;
 	let device = device(&directory)?;
-	let tablespaces:Vec<String>=sqlx::query_scalar("SELECT pg_catalog.pg_tablespace_location(oid) FROM pg_catalog.pg_tablespace WHERE oid IN (SELECT dattablespace FROM pg_catalog.pg_database WHERE datname=current_database() UNION SELECT reltablespace FROM pg_catalog.pg_class WHERE reltablespace<>0)").fetch_all(&mut *db).await?;
+	let tablespaces: Vec<String> = sqlx::query_scalar(
+		"SELECT pg_catalog.pg_tablespace_location(oid) \
+		FROM pg_catalog.pg_tablespace \
+		WHERE oid IN (SELECT dattablespace FROM pg_catalog.pg_database WHERE \
+		datname=current_database() UNION SELECT reltablespace FROM pg_catalog.pg_class \
+		WHERE reltablespace<>0)",
+	)
+	.fetch_all(&mut *db)
+	.await?;
 	for path in tablespaces.into_iter().filter(|p| !p.is_empty()) {
 		ensure!(
 			self::device(Path::new(&path))? == device,
@@ -171,7 +186,40 @@ pub async fn configure_resource_policy(
 		"release acquisition reservations before resource policy replacement"
 	);
 	let raw = serde_json::to_value(policy)?;
-	let revision:i64=sqlx::query_scalar("INSERT INTO edda_ingestion.resource_policy SELECT true,1,(j->>'max_database_bytes')::bigint,(j->>'high_percent')::integer,(j->>'low_percent')::integer,(j->>'max_source_bytes')::bigint,(j->>'max_staging_bytes')::bigint,(j->>'min_free_bytes')::bigint,(j->>'wal_temp_backup_reserve_bytes')::bigint,(j->>'database_growth_factor')::integer,(j->>'max_acquisition_bytes')::bigint,(j->>'max_reservations')::integer,(j->>'observation_max_age_seconds')::integer,(j->>'max_tree_entries')::integer,j->>'source_root',j->>'staging_root',j->>'pg_data_directory',j->>'pg_system_identifier',j->>'volume_device',(j->>'same_host_untunneled_unix_socket')::boolean FROM (SELECT $1::jsonb j) input ON CONFLICT(singleton) DO UPDATE SET revision=edda_ingestion.resource_policy.revision+1,max_database_bytes=EXCLUDED.max_database_bytes,high_percent=EXCLUDED.high_percent,low_percent=EXCLUDED.low_percent,max_source_bytes=EXCLUDED.max_source_bytes,max_staging_bytes=EXCLUDED.max_staging_bytes,min_free_bytes=EXCLUDED.min_free_bytes,wal_temp_backup_reserve_bytes=EXCLUDED.wal_temp_backup_reserve_bytes,database_growth_factor=EXCLUDED.database_growth_factor,max_acquisition_bytes=EXCLUDED.max_acquisition_bytes,max_reservations=EXCLUDED.max_reservations,observation_max_age_seconds=EXCLUDED.observation_max_age_seconds,max_tree_entries=EXCLUDED.max_tree_entries,source_root=EXCLUDED.source_root,staging_root=EXCLUDED.staging_root,pg_data_directory=EXCLUDED.pg_data_directory,pg_system_identifier=EXCLUDED.pg_system_identifier,volume_device=EXCLUDED.volume_device,same_host_untunneled_unix_socket=EXCLUDED.same_host_untunneled_unix_socket RETURNING revision").bind(raw).fetch_one(&mut *tx).await?;
+	let revision: i64 = sqlx::query_scalar(
+		"INSERT INTO edda_ingestion.resource_policy \
+		SELECT true,1,(j->>'max_database_bytes')::bigint,(j->>'high_percent')::integer,\
+		(j->>'low_percent')::integer,(j->>'max_source_bytes')::bigint,\
+		(j->>'max_staging_bytes')::bigint,(j->>'min_free_bytes')::bigint,\
+		(j->>'wal_temp_backup_reserve_bytes')::bigint,\
+		(j->>'database_growth_factor')::integer,(j->>'max_acquisition_bytes')::bigint,\
+		(j->>'max_reservations')::integer,(j->>'observation_max_age_seconds')::integer,\
+		(j->>'max_tree_entries')::integer,j->>'source_root',j->>'staging_root',\
+		j->>'pg_data_directory',j->>'pg_system_identifier',j->>'volume_device',\
+		(j->>'same_host_untunneled_unix_socket')::boolean \
+		FROM (SELECT $1::jsonb j) input ON CONFLICT(singleton) \
+		DO UPDATE \
+		SET revision=edda_ingestion.resource_policy.revision+1,\
+		max_database_bytes=EXCLUDED.max_database_bytes,\
+		high_percent=EXCLUDED.high_percent,low_percent=EXCLUDED.low_percent,\
+		max_source_bytes=EXCLUDED.max_source_bytes,\
+		max_staging_bytes=EXCLUDED.max_staging_bytes,\
+		min_free_bytes=EXCLUDED.min_free_bytes,\
+		wal_temp_backup_reserve_bytes=EXCLUDED.wal_temp_backup_reserve_bytes,\
+		database_growth_factor=EXCLUDED.database_growth_factor,\
+		max_acquisition_bytes=EXCLUDED.max_acquisition_bytes,\
+		max_reservations=EXCLUDED.max_reservations,\
+		observation_max_age_seconds=EXCLUDED.observation_max_age_seconds,\
+		max_tree_entries=EXCLUDED.max_tree_entries,source_root=EXCLUDED.source_root,\
+		staging_root=EXCLUDED.staging_root,pg_data_directory=EXCLUDED.pg_data_directory,\
+		pg_system_identifier=EXCLUDED.pg_system_identifier,\
+		volume_device=EXCLUDED.volume_device,\
+		same_host_untunneled_unix_socket=EXCLUDED.same_host_untunneled_unix_socket \
+		RETURNING revision",
+	)
+	.bind(raw)
+	.fetch_one(&mut *tx)
+	.await?;
 	sqlx::query("UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton")
 		.execute(&mut *tx)
 		.await?;
@@ -197,7 +245,12 @@ pub async fn observe_resources(db: &mut PgConnection) -> Result<ResourceAdmissio
 	sqlx::query("UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton")
 		.execute(&mut *tx)
 		.await?;
-	let row=sqlx::query("SELECT revision,to_jsonb(p)-'singleton'-'revision' AS policy FROM edda_ingestion.resource_policy p WHERE singleton").fetch_one(&mut *tx).await?;
+	let row = sqlx::query(
+		"SELECT revision,to_jsonb(p)-'singleton'-'revision' AS policy \
+		FROM edda_ingestion.resource_policy p WHERE singleton",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
 	let revision: i64 = row.get("revision");
 	let policy: ResourcePolicy = serde_json::from_value(row.get("policy"))?;
 	tx.commit().await?;
@@ -219,7 +272,24 @@ pub async fn observe_resources(db: &mut PgConnection) -> Result<ResourceAdmissio
 	);
 	// Only a committed fresh observation changes the hysteresis latch. Ordinary
 	// admission rejection and SQL-trigger rollback never pretend to persist it.
-	sqlx::query("INSERT INTO edda_ingestion.resource_observation SELECT true,$1,clock_timestamp(),pg_catalog.pg_postmaster_start_time(),$2,$3,$4,true,pg_catalog.pg_database_size(pg_catalog.current_database())>=(p.max_database_bytes*p.high_percent/100) OR $2<p.min_free_bytes+p.wal_temp_backup_reserve_bytes OR $3>p.max_source_bytes OR $4>p.max_staging_bytes FROM edda_ingestion.resource_policy p WHERE singleton ON CONFLICT(singleton) DO UPDATE SET policy_revision=EXCLUDED.policy_revision,observed_at=EXCLUDED.observed_at,pg_started_at=EXCLUDED.pg_started_at,filesystem_available_bytes=EXCLUDED.filesystem_available_bytes,source_used_bytes=EXCLUDED.source_used_bytes,staging_used_bytes=EXCLUDED.staging_used_bytes,valid=true,pressure_latched=EXCLUDED.pressure_latched OR (edda_ingestion.resource_observation.pressure_latched AND (pg_catalog.pg_database_size(pg_catalog.current_database())>(SELECT max_database_bytes*low_percent/100 FROM edda_ingestion.resource_policy WHERE singleton)))")
+	sqlx::query("INSERT INTO edda_ingestion.resource_observation \
+		SELECT true,$1,clock_timestamp(),pg_catalog.pg_postmaster_start_time(),$2,$3,$4,\
+		true,\
+		pg_catalog.pg_database_size(pg_catalog.current_database())>=(p.max_database_bytes*p.high_percent/100) \
+		OR $2<p.min_free_bytes+p.wal_temp_backup_reserve_bytes \
+		OR $3>p.max_source_bytes OR $4>p.max_staging_bytes \
+		FROM edda_ingestion.resource_policy p \
+		WHERE singleton ON CONFLICT(singleton) DO UPDATE \
+		SET policy_revision=EXCLUDED.policy_revision,observed_at=EXCLUDED.observed_at,\
+		pg_started_at=EXCLUDED.pg_started_at,\
+		filesystem_available_bytes=EXCLUDED.filesystem_available_bytes,\
+		source_used_bytes=EXCLUDED.source_used_bytes,\
+		staging_used_bytes=EXCLUDED.staging_used_bytes,valid=true,\
+		pressure_latched=EXCLUDED.pressure_latched \
+		OR (edda_ingestion.resource_observation.pressure_latched AND \
+		(pg_catalog.pg_database_size(pg_catalog.current_database())>(SELECT \
+		max_database_bytes*low_percent/100 FROM edda_ingestion.resource_policy WHERE \
+		singleton)))")
         .bind(revision).bind(i64::try_from(free)?).bind(i64::try_from(source)?).bind(i64::try_from(staging)?).execute(&mut *tx).await?;
 	let result = resource_admission(&mut tx, ResourceGrowth::default()).await?;
 	tx.commit().await?;
@@ -451,7 +521,18 @@ impl ResourceReservation {
 ///
 /// Returns an error if the database fails, or has more than the 2 that can exist.
 pub async fn resource_reservations(db: &mut PgConnection) -> Result<Vec<ResourceReservation>> {
-	let rows=sqlx::query("SELECT id::text,source_bytes,created_at::text,expires_at::text,expires_at<=clock_timestamp() AS expired,pg_catalog.to_jsonb(r)->>'overall_deadline' AS overall_deadline,coalesce((pg_catalog.to_jsonb(r)->>'renewal_fence')::pg_catalog.int8,0) AS renewal_fence,coalesce(pg_catalog.to_jsonb(r)->>'renewal_policy_revision','')<>'' AS renewable FROM edda_ingestion.resource_reservation r ORDER BY created_at LIMIT 3").fetch_all(db).await?;
+	let rows = sqlx::query(
+		"SELECT id::text,source_bytes,created_at::text,expires_at::text,\
+		expires_at<=clock_timestamp() AS expired,\
+		pg_catalog.to_jsonb(r)->>'overall_deadline' AS overall_deadline,\
+		coalesce((pg_catalog.to_jsonb(r)->>'renewal_fence')::pg_catalog.int8,0) \
+		AS renewal_fence,coalesce(pg_catalog.to_jsonb(r)->>'renewal_policy_revision',\
+		'')<>'' AS renewable \
+		FROM edda_ingestion.resource_reservation r \
+		ORDER BY created_at LIMIT 3",
+	)
+	.fetch_all(db)
+	.await?;
 	ensure!(
 		rows.len() <= 2,
 		"resource reservation inventory exceeds enforced capacity"

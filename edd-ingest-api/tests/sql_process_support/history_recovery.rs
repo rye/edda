@@ -13,15 +13,29 @@ pub(super) async fn seed_companions(f: &Fixture) -> Result<()> {
 	for (name, content) in [
 		(
 			"Status.json",
-			json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":999,"Flags":u64::MAX}),
+			json!({
+				"event":"MaterialCollected",
+				"Category":"Raw",
+				"Name":"polonium",
+				"Count":999,
+				"Flags":u64::MAX
+			}),
 		),
 		(
 			"Market.json",
-			json!({"MarketID":"18446744073709551615","timestamp":"2000-01-01T00:00:00Z","Items":[{"id":1,"Stock":0}]}),
+			json!({
+				"MarketID":"18446744073709551615",
+				"timestamp":"2000-01-01T00:00:00Z",
+				"Items":[{"id":1,"Stock":0}]
+			}),
 		),
 		(
 			"Market.json",
-			json!({"MarketID":"18446744073709551615","timestamp":"2000-01-02T00:00:00Z","Items":[{"id":1,"Stock":3}]}),
+			json!({
+				"MarketID":"18446744073709551615",
+				"timestamp":"2000-01-02T00:00:00Z",
+				"Items":[{"id":1,"Stock":3}]
+			}),
 		),
 	] {
 		let content = format!("{}\r\n", serde_json::to_string(&content)?);
@@ -81,15 +95,29 @@ pub(crate) fn tools(cluster: &IsolatedPostgres) -> LocalTools {
 }
 async fn closed_roles(db: &mut PgConnection, names: &[String]) -> Result<()> {
 	for role in names {
-		let inert:bool=sqlx::query_scalar("SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls AND NOT pg_catalog.has_database_privilege(rolname,pg_catalog.current_database(),'CONNECT') FROM pg_catalog.pg_roles WHERE rolname=$1")
-            .bind(role).fetch_one(&mut *db).await?;
+		let inert: bool = sqlx::query_scalar(
+			"SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb \
+			AND NOT rolcreaterole AND NOT rolreplication \
+			AND NOT rolbypassrls \
+			AND NOT pg_catalog.has_database_privilege(rolname,pg_catalog.current_database(),\
+			'CONNECT') FROM pg_catalog.pg_roles WHERE rolname=$1",
+		)
+		.bind(role)
+		.fetch_one(&mut *db)
+		.await?;
 		ensure!(
 			inert,
 			"restored capability became an active login or gained CONNECT"
 		);
 	}
-	let public_connect:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(d.datacl,pg_catalog.acldefault('d',d.datdba))) a WHERE d.datname=pg_catalog.current_database() AND a.grantee=0 AND a.privilege_type='CONNECT')")
-        .fetch_one(db).await?;
+	let public_connect: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL \
+		pg_catalog.aclexplode(coalesce(d.datacl,pg_catalog.acldefault('d',d.datdba))) a \
+		WHERE d.datname=pg_catalog.current_database() AND a.grantee=0 AND \
+		a.privilege_type='CONNECT')",
+	)
+	.fetch_one(db)
+	.await?;
 	ensure!(!public_connect, "restored PUBLIC obtained CONNECT");
 	Ok(())
 }
@@ -164,7 +192,8 @@ pub(super) async fn verify(
 	);
 	let (public, authorization) = prepare_backup(f, profile.profile_id).await?;
 	let source_acl: String = sqlx::query_scalar(
-		"SELECT datacl::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()",
+		"SELECT datacl::text FROM pg_catalog.pg_database \
+		WHERE datname=pg_catalog.current_database()",
 	)
 	.fetch_one(&mut f.admin)
 	.await?;
@@ -201,7 +230,8 @@ pub(super) async fn verify(
 		"backup did not capture the complete source prefix"
 	);
 	let after_acl: String = sqlx::query_scalar(
-		"SELECT datacl::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()",
+		"SELECT datacl::text FROM pg_catalog.pg_database \
+		WHERE datname=pg_catalog.current_database()",
 	)
 	.fetch_one(&mut f.admin)
 	.await?;

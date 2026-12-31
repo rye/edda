@@ -31,7 +31,8 @@ pub(crate) async fn landmarks_and_people(
 	.fetch_one(&mut *read)
 	.await?;
 	let people = sqlx::query_scalar(
-		"SELECT coalesce(sum(population), 0)::text FROM galaxy.system WHERE population > 0",
+		"SELECT coalesce(sum(population), 0)::text \
+		FROM galaxy.system WHERE population > 0",
 	)
 	.fetch_one(&mut *read)
 	.await?;

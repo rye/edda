@@ -125,8 +125,17 @@ enum Fault {
 const FIRST_GATE: i64 = 7_819_400_001_234;
 const RETRY_GATE: i64 = 7_819_400_001_235;
 async fn checkpoint_waiting(db: &mut PgConnection, fault: Fault) -> Result<bool> {
-	Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity a WHERE datname=current_database() AND application_name='edd-import-work' AND state='active' AND query LIKE 'UPDATE edda_ingestion.attempt SET state=%' AND (($1 AND wait_event='PgSleep') OR (NOT $1 AND EXISTS(SELECT 1 FROM pg_catalog.pg_locks l WHERE l.pid=a.pid AND l.locktype='advisory' AND NOT l.granted))))")
-        .bind(fault == Fault::Crash).fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity a WHERE \
+		datname=current_database() AND application_name='edd-import-work' AND \
+		state='active' AND query LIKE 'UPDATE edda_ingestion.attempt SET state=%' AND \
+		(($1 AND wait_event='PgSleep') OR (NOT $1 AND EXISTS(SELECT 1 FROM \
+		pg_catalog.pg_locks l WHERE l.pid=a.pid AND l.locktype='advisory' AND NOT \
+		l.granted))))",
+	)
+	.bind(fault == Fault::Crash)
+	.fetch_one(db)
+	.await?)
 }
 #[expect(
 	clippy::too_many_lines,
@@ -186,8 +195,16 @@ async fn run(fault: Fault) -> Result<()> {
 	// Both owned faults occur at the final transaction checkpoint without
 	// rewriting leases, work outcomes or source identity.
 	if fault == Fault::Crash {
-		sqlx::raw_sql("CREATE FUNCTION edda_ingestion.combined_pause() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(6); RETURN NEW; END $$; REVOKE ALL ON FUNCTION edda_ingestion.combined_pause() FROM PUBLIC; CREATE TRIGGER combined_pause BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION edda_ingestion.combined_pause();")
-        .execute(&mut admin).await?;
+		sqlx::raw_sql(
+			"CREATE FUNCTION edda_ingestion.combined_pause() RETURNS trigger LANGUAGE plpgsql \
+			AS $$ BEGIN PERFORM pg_catalog.pg_sleep(6); RETURN NEW; END $$; REVOKE ALL ON \
+			FUNCTION edda_ingestion.combined_pause() \
+			FROM PUBLIC; CREATE TRIGGER combined_pause BEFORE UPDATE ON \
+			edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION \
+			edda_ingestion.combined_pause();",
+		)
+		.execute(&mut admin)
+		.await?;
 	} else {
 		let limit: String = sqlx::query_scalar("SHOW temp_file_limit")
 			.fetch_one(&mut admin)
@@ -199,8 +216,22 @@ async fn run(fault: Fault) -> Result<()> {
 				.execute(&mut admin)
 				.await?;
 		}
-		sqlx::raw_sql("CREATE FUNCTION edda_ingestion.combined_pause() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp SET work_mem='64kB' AS $$ BEGIN IF NEW.fence=1 THEN PERFORM pg_catalog.pg_advisory_xact_lock(7819400001234::bigint); BEGIN PERFORM n FROM pg_catalog.generate_series(1,2000000) n ORDER BY n DESC; EXCEPTION WHEN configuration_limit_exceeded THEN RAISE LOG 'combined_native_temp_limit_failure'; RAISE; END; ELSE PERFORM pg_catalog.pg_advisory_xact_lock(7819400001235::bigint); END IF; RETURN NEW; END $$; REVOKE ALL ON FUNCTION edda_ingestion.combined_pause() FROM PUBLIC; CREATE TRIGGER combined_pause BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION edda_ingestion.combined_pause();")
-            .execute(&mut admin).await?;
+		sqlx::raw_sql(
+			"CREATE FUNCTION edda_ingestion.combined_pause() RETURNS trigger LANGUAGE plpgsql \
+			SET search_path=pg_catalog,pg_temp \
+			SET work_mem='64kB' AS $$ BEGIN IF NEW.fence=1 THEN PERFORM \
+			pg_catalog.pg_advisory_xact_lock(7819400001234::bigint); BEGIN PERFORM n \
+			FROM pg_catalog.generate_series(1,2000000) n \
+			ORDER BY n DESC; EXCEPTION WHEN configuration_limit_exceeded THEN RAISE LOG \
+			'combined_native_temp_limit_failure'; RAISE; END; ELSE PERFORM \
+			pg_catalog.pg_advisory_xact_lock(7819400001235::bigint); END IF; RETURN NEW; END \
+			$$; REVOKE ALL ON FUNCTION edda_ingestion.combined_pause() \
+			FROM PUBLIC; CREATE TRIGGER combined_pause BEFORE UPDATE ON \
+			edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION \
+			edda_ingestion.combined_pause();",
+		)
+		.execute(&mut admin)
+		.await?;
 	}
 	let mut failed = importer(&cluster, database.name(), &login, root, "fault-importer")?;
 	tokio::time::timeout(Duration::from_secs(8), async {
@@ -238,14 +269,28 @@ async fn run(fault: Fault) -> Result<()> {
 			.execute(&mut admin)
 			.await?;
 		tokio::time::timeout(Duration::from_secs(8), async {
-            loop {
-                ensure!(failed.try_wait()?.is_none(), "temp failure terminated the worker");
-                let retried: bool = sqlx::query_scalar("SELECT state='retry_wait' AND attempts=1 AND fence=$2 AND receipt IS NULL AND last_error='merge_or_source_verification_failed' FROM edda_ingestion.work WHERE id=$1")
-                    .bind(&job).bind(fence).fetch_one(&mut admin).await?;
-                if retried {return Ok::<_,anyhow::Error>(());}
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        }).await??;
+			loop {
+				ensure!(
+					failed.try_wait()?.is_none(),
+					"temp failure terminated the worker"
+				);
+				let retried: bool = sqlx::query_scalar(
+					"SELECT state='retry_wait' AND attempts=1 AND fence=$2 \
+					AND receipt IS NULL \
+					AND last_error='merge_or_source_verification_failed' \
+					FROM edda_ingestion.work WHERE id=$1",
+				)
+				.bind(&job)
+				.bind(fence)
+				.fetch_one(&mut admin)
+				.await?;
+				if retried {
+					return Ok::<_, anyhow::Error>(());
+				}
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
+		.await??;
 		let log_file = fs::File::open(cluster.root().join("postgres.log"))?;
 		ensure!(
 			log_file.metadata()?.len() <= 1_048_576,
@@ -286,8 +331,14 @@ async fn run(fault: Fault) -> Result<()> {
 				&& rolled_back.body_observations == 0,
 			"failed temporary-file checkpoint published catalog rows"
 		);
-		let no_checkpoint: bool = sqlx::query_scalar("SELECT state='retry_wait' AND checkpoint IS NULL FROM edda_ingestion.attempt WHERE job_id=$1 AND fence=$2")
-            .bind(&job).bind(fence).fetch_one(&mut admin).await?;
+		let no_checkpoint: bool = sqlx::query_scalar(
+			"SELECT state='retry_wait' AND checkpoint IS NULL \
+			FROM edda_ingestion.attempt WHERE job_id=$1 AND fence=$2",
+		)
+		.bind(&job)
+		.bind(fence)
+		.fetch_one(&mut admin)
+		.await?;
 		ensure!(
 			no_checkpoint && PreparedSource::inspect(&source.0)?.id() == original_source.id(),
 			"temporary-file failure retained a checkpoint or changed the immutable source"
@@ -297,16 +348,24 @@ async fn run(fault: Fault) -> Result<()> {
 		read_while_advancing(&mut children, &http, &base, &mut reader, &journal, 22).await?;
 	let mut restarted = if fault == Fault::Crash {
 		tokio::time::timeout(Duration::from_secs(8), async {
-        loop {
-            let absent: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND application_name='edd-import-work')")
-                .fetch_one(&mut admin).await?;
-            if absent { return Ok::<_, anyhow::Error>(()); }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        }).await??;
+			loop {
+				let absent: bool = sqlx::query_scalar(
+					"SELECT NOT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE \
+					datname=current_database() AND application_name='edd-import-work')",
+				)
+				.fetch_one(&mut admin)
+				.await?;
+				if absent {
+					return Ok::<_, anyhow::Error>(());
+				}
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await??;
 		ensure!(edd_catalog::catalog_generation(&mut admin).await? == 0);
 		let durable: bool = sqlx::query_scalar(
-			"SELECT state='leased' AND receipt IS NULL AND fence=$2 FROM edda_ingestion.work WHERE id=$1",
+			"SELECT state='leased' AND receipt IS NULL AND fence=$2 \
+			FROM edda_ingestion.work WHERE id=$1",
 		)
 		.bind(&job)
 		.bind(fence)
@@ -326,7 +385,8 @@ async fn run(fault: Fault) -> Result<()> {
 			loop {
 				ensure!(failed.try_wait()?.is_none());
 				let retrying: bool = sqlx::query_scalar(
-					"SELECT state='leased' AND attempts=2 AND fence>$2 FROM edda_ingestion.work WHERE id=$1",
+					"SELECT state='leased' AND attempts=2 AND fence>$2 \
+					FROM edda_ingestion.work WHERE id=$1",
 				)
 				.bind(&job)
 				.bind(fence)

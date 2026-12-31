@@ -131,8 +131,8 @@ async fn an_older_program_accepts_newer_migrations_that_do_not_break_it() -> Res
 	let fixture = Fixture::new().await?;
 	let mut db = fixture.database.connect().await?;
 	let digest = "0".repeat(64);
-	let newer =
-		"INSERT INTO edd_account.migration(version, sha256, is_breaking) VALUES ($1, $2, $3)";
+	let newer = "INSERT INTO edd_account.migration(version, sha256, is_breaking) \
+		VALUES ($1, $2, $3)";
 	sqlx::query(newer)
 		.bind(9998)
 		.bind(&digest)
@@ -188,7 +188,8 @@ impl Fixture {
 		let mut db = database.connect().await?;
 		// It may also be the login that searches the galaxy.
 		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-			"CREATE ROLE {login} LOGIN; ALTER ROLE {login} SET default_transaction_read_only = on"
+			"CREATE ROLE {login} LOGIN; ALTER ROLE {login} \
+			SET default_transaction_read_only = on"
 		)))
 		.execute(&mut db)
 		.await?;

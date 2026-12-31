@@ -88,7 +88,20 @@ impl Fixture {
 		}
 	}
 	async fn metadata(&mut self) -> Result<Value> {
-		Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('roles',(SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname,rolsuper,rolcanlogin,rolinherit,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconfig) ORDER BY oid) FROM pg_catalog.pg_roles WHERE rolname LIKE 'edd_%'),'members',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(m) ORDER BY roleid,member,grantor) FROM pg_catalog.pg_auth_members m),'settings',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(s) ORDER BY setdatabase,setrole) FROM pg_catalog.pg_db_role_setting s),'database',(SELECT pg_catalog.to_jsonb(d) FROM pg_catalog.pg_database d WHERE datname=pg_catalog.current_database()),'profile',edda_commander.configuration_status())").fetch_one(&mut self.db).await?)
+		Ok(sqlx::query_scalar(
+			"SELECT pg_catalog.jsonb_build_object('roles',(SELECT \
+			pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname,rolsuper,\
+			rolcanlogin,rolinherit,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,\
+			rolconfig) ORDER BY oid) FROM pg_catalog.pg_roles WHERE rolname LIKE 'edd_%'),\
+			'members',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(m) ORDER BY roleid,\
+			member,grantor) FROM pg_catalog.pg_auth_members m),'settings',(SELECT \
+			pg_catalog.jsonb_agg(pg_catalog.to_jsonb(s) ORDER BY setdatabase,setrole) FROM \
+			pg_catalog.pg_db_role_setting s),'database',(SELECT pg_catalog.to_jsonb(d) FROM \
+			pg_catalog.pg_database d WHERE datname=pg_catalog.current_database()),'profile',\
+			edda_commander.configuration_status())",
+		)
+		.fetch_one(&mut self.db)
+		.await?)
 	}
 	async fn refused(
 		&mut self,
@@ -206,8 +219,14 @@ async fn explicit_connect_capture_preserves_source_and_never_restores_service_ac
 		.into_iter()
 		.chain(f.roles.names().map(str::to_owned))
 	{
-		let closed:bool=sqlx::query_scalar("SELECT NOT rolcanlogin AND NOT pg_catalog.has_database_privilege(rolname,pg_catalog.current_database(),'CONNECT') FROM pg_catalog.pg_roles WHERE rolname=$1")
-            .bind(name).fetch_one(&mut db).await?;
+		let closed: bool = sqlx::query_scalar(
+			"SELECT NOT rolcanlogin \
+			AND NOT pg_catalog.has_database_privilege(rolname,pg_catalog.current_database(),\
+			'CONNECT') FROM pg_catalog.pg_roles WHERE rolname=$1",
+		)
+		.bind(name)
+		.fetch_one(&mut db)
+		.await?;
 		ensure!(closed, "restored capability gained LOGIN or CONNECT");
 	}
 	target.assert_storage_bound()?;

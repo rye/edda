@@ -77,11 +77,21 @@ fn archive(path: &Path) -> Result<Vec<std::path::PathBuf>> {
 	let mut rows = vec![
 		record(
 			1,
-			&json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[1,2,3],"timestamp":"2026-01-01T00:00:00Z"}),
+			&json!({
+				"event":"Location",
+				"SystemAddress":u64::MAX,
+				"StarPos":[1,2,3],
+				"timestamp":"2026-01-01T00:00:00Z"
+			}),
 		),
 		record(
 			2,
-			&json!({"event":"Materials","Raw":[{"Name":"polonium","Count":10},{"Name":"opaque\u{0}key","Count":1}],"Manufactured":[],"Encoded":[]}),
+			&json!({
+				"event":"Materials",
+				"Raw":[{"Name":"polonium","Count":10},{"Name":"opaque\u{0}key","Count":1}],
+				"Manufactured":[],
+				"Encoded":[]
+			}),
 		),
 	];
 	for sequence in 3..=302 {
@@ -96,7 +106,15 @@ fn archive(path: &Path) -> Result<Vec<std::path::PathBuf>> {
 		"{\"event\":\"FutureOpaque\",\"huge\":184467440737095516160,\"future\":\"\\u0000\"}\n"
 			.into(),
 	));
-	rows.push(record(305,&json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[4,5,6],"timestamp":"2026-01-01T00:01:00Z"})));
+	rows.push(record(
+		305,
+		&json!({
+			"event":"Location",
+			"SystemAddress":u64::MAX,
+			"StarPos":[4,5,6],
+			"timestamp":"2026-01-01T00:01:00Z"
+		}),
+	));
 	let legacy = path.join("records/00000000000000000001.json");
 	write(&legacy, &serde_json::to_vec(&rows[0])?)?;
 	let mut files = vec![legacy];

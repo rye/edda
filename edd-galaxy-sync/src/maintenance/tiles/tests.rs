@@ -26,7 +26,8 @@ impl Service {
 		let fence = Fence::acquire(db, "fixture").await?.context("lease")?;
 		// Nothing renews it here.
 		sqlx::query(
-			"UPDATE edda_galaxy.maintenance_lease SET expires_at = now() + interval '1 hour'",
+			"UPDATE edda_galaxy.maintenance_lease \
+			SET expires_at = now() + interval '1 hour'",
 		)
 		.execute(db)
 		.await?;
@@ -346,7 +347,8 @@ async fn a_slow_estimate_ends_with_a_result_or_a_stop() -> Result<()> {
 	for _ in 0..8 {
 		tokio::time::sleep(POLL / 2).await;
 		let goes_on: bool = sqlx::query_scalar(
-			"SELECT is_running AND status->>'is_stopping' = 'false' FROM edda_galaxy.tile_job",
+			"SELECT is_running AND status->>'is_stopping' = 'false' \
+			FROM edda_galaxy.tile_job",
 		)
 		.fetch_one(&mut db)
 		.await?;

@@ -346,7 +346,7 @@ async fn worker(
 		if *shutdown.borrow() {
 			break;
 		}
-		let job = tokio::select! {biased;changed=shutdown.changed()=>{if changed.is_err()||*shutdown.borrow(){break}continue},job=jobs.recv()=>{let Some(job)=job else{break};Some(job)},()=tokio::time::sleep(delay)=>None};
+		let job = tokio::select! {biased;changed = shutdown.changed() => {if changed.is_err()||*shutdown.borrow(){break}continue}, job = jobs.recv() => {let Some(job) = job else{break};Some(job)}, () = tokio::time::sleep(delay) => None};
 		let result = async {
 			let mut db = pool.acquire().await?;
 			archive.recover(&mut db).await?;

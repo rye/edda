@@ -357,7 +357,10 @@ pub(crate) fn socket_url(pg: &IsolatedPostgres, name: &str) -> Result<String> {
 pub(crate) async fn newest_ready(db: &mut PgConnection) -> Result<Option<i64>> {
 	// The Bun manifest feed's selection (apps/edd-ui/src/explorer.ts).
 	Ok(sqlx::query_scalar(
-		"SELECT generation FROM edda_galaxy.explorer_generation WHERE status = 'ready' AND NOT (manifest @> '{\"withdrawn\":true}') ORDER BY generation DESC LIMIT 1",
+		"SELECT generation FROM edda_galaxy.explorer_generation \
+		WHERE status = 'ready' \
+		AND NOT (manifest @> '{\"withdrawn\":true}') \
+		ORDER BY generation DESC LIMIT 1",
 	)
 	.fetch_optional(db)
 	.await?)
@@ -365,7 +368,8 @@ pub(crate) async fn newest_ready(db: &mut PgConnection) -> Result<Option<i64>> {
 
 pub(crate) async fn generations(db: &mut PgConnection) -> Result<Vec<(i64, String)>> {
 	Ok(sqlx::query_as(
-		"SELECT generation, status FROM edda_galaxy.explorer_generation ORDER BY generation",
+		"SELECT generation, status \
+		FROM edda_galaxy.explorer_generation ORDER BY generation",
 	)
 	.fetch_all(db)
 	.await?)
@@ -376,7 +380,8 @@ async fn tiles(
 	generation: i64,
 ) -> Result<BTreeMap<TileId, (i64, i16, Vec<u8>)>> {
 	let rows: Vec<(i16, i32, i32, i64, i16, Vec<u8>)> = sqlx::query_as(
-		"SELECT level, x, z, systems, kind, payload FROM edda_galaxy.explorer_tile WHERE generation = $1",
+		"SELECT level, x, z, systems, kind, payload \
+		FROM edda_galaxy.explorer_tile WHERE generation = $1",
 	)
 	.bind(generation)
 	.fetch_all(db)
@@ -706,7 +711,8 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 	// The brute-force comparison covered aggregates at every level and leaves
 	// above, at and below the partition level.
 	let levels: Vec<(i16, i16)> = sqlx::query_as(
-		"SELECT DISTINCT level, kind FROM edda_galaxy.explorer_tile WHERE generation = 1 ORDER BY level, kind",
+		"SELECT DISTINCT level, kind FROM edda_galaxy.explorer_tile \
+		WHERE generation = 1 ORDER BY level, kind",
 	)
 	.fetch_all(&mut db)
 	.await?;
@@ -1407,12 +1413,15 @@ pub(crate) async fn report_bodies(
 			}
 		}
 		if i % 8 < 6 && i % 8 != 1 {
-			sqlx::query("INSERT INTO galaxy.body (system_address, body_id, kind, scanned_at) VALUES ($1, 1, $2, CASE WHEN $3 THEN now() END)")
-				.bind(address)
-				.bind(kind)
-				.bind(scanned)
-				.execute(&mut *db)
-				.await?;
+			sqlx::query(
+				"INSERT INTO galaxy.body (system_address, body_id, kind, scanned_at) \
+				VALUES ($1, 1, $2, CASE WHEN $3 THEN now() END)",
+			)
+			.bind(address)
+			.bind(kind)
+			.bind(scanned)
+			.execute(&mut *db)
+			.await?;
 		}
 	}
 	Ok([by_bodies, by_totals])
@@ -1672,8 +1681,13 @@ async fn interrupted_staging(url: &str, dir: &Path, db: &mut PgConnection) -> Re
 		.execute(&mut *db)
 		.await?;
 	ensure!(fixture_build(url, dir, &release_options(2)).await.is_err());
-	sqlx::query("UPDATE edda_galaxy.explorer_generation SET format=2,manifest=jsonb_set(manifest,'{codec,height_edges_ly,0}','0') WHERE generation=2")
-		.execute(&mut *db).await?;
+	sqlx::query(
+		"UPDATE edda_galaxy.explorer_generation \
+		SET format=2,manifest=jsonb_set(manifest,'{codec,height_edges_ly,0}','0') \
+		WHERE generation=2",
+	)
+	.execute(&mut *db)
+	.await?;
 	ensure!(fixture_build(url, dir, &release_options(2)).await.is_err());
 	sqlx::query("UPDATE edda_galaxy.explorer_generation SET manifest=$1 WHERE generation=2")
 		.bind(staged.codec.binding(staged.leaf_cap))
@@ -1690,7 +1704,8 @@ async fn failed_publications(
 ) -> Result<()> {
 	let root = tiles(db, 2).await?[&TileId::ROOT].2.clone();
 	sqlx::query(
-		"UPDATE edda_galaxy.explorer_tile SET payload='broken' WHERE generation=2 AND level=0",
+		"UPDATE edda_galaxy.explorer_tile SET payload='broken' \
+		WHERE generation=2 AND level=0",
 	)
 	.execute(&mut *db)
 	.await?;
@@ -1700,8 +1715,12 @@ async fn failed_publications(
 		.execute(&mut *db)
 		.await?;
 	// Fail after the candidate's UPDATE but before COMMIT.
-	sqlx::query("ALTER TABLE edda_galaxy.coverage_snapshot ADD CONSTRAINT reject_snapshot CHECK (kind <> 'store') NOT VALID")
-		.execute(&mut *db).await?;
+	sqlx::query(
+		"ALTER TABLE edda_galaxy.coverage_snapshot ADD CONSTRAINT reject_snapshot CHECK \
+		(kind <> 'store') NOT VALID",
+	)
+	.execute(&mut *db)
+	.await?;
 	let error = fixture_build(url, dir, &release_options(2))
 		.await
 		.err()
@@ -1752,7 +1771,8 @@ async fn explorer_height_resume_publish_and_rollback() -> Result<()> {
 	let current = visible_root(&mut db, 2).await?.context("format 2 root")?;
 	ensure!(v2::decode(&decompress(&current)?)?.systems() == staged.systems());
 	let manifest: Value = sqlx::query_scalar(
-		"SELECT manifest FROM edda_galaxy.explorer_generation WHERE generation=2 AND format=2",
+		"SELECT manifest FROM edda_galaxy.explorer_generation \
+		WHERE generation=2 AND format=2",
 	)
 	.fetch_one(&mut db)
 	.await?;

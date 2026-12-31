@@ -211,11 +211,13 @@ pub(crate) fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
 }
 async fn replay_parser_version(db: &mut PgConnection, generation: uuid::Uuid) -> Result<u32> {
 	let metadata = sqlx::query(
-        "SELECT parser_version,reducer_version,state FROM edda_commander.generation WHERE id=$1::pg_catalog.text::pg_catalog.uuid",
-    )
-    .bind(generation.to_string())
-    .fetch_one(&mut *db)
-    .await?;
+		"SELECT parser_version,reducer_version,state \
+		FROM edda_commander.generation \
+		WHERE id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(generation.to_string())
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		metadata.try_get::<GenerationState, _>("state")? == GenerationState::Building,
 		"offline rebuild requires an inactive generation"
@@ -338,9 +340,14 @@ pub(crate) async fn bootstrap_locked(
 		.bind(i64::try_from(bytes)?)
 		.execute(db)
 		.await?;
-	Ok(
-		json!({"status":"indexed_offline","artifacts":files,"archive_bytes":bytes,"new_indexed_records":indexed,"raw_content_copied":false,"default_api_activated":false}),
-	)
+	Ok(json!({
+		"status":"indexed_offline",
+		"artifacts":files,
+		"archive_bytes":bytes,
+		"new_indexed_records":indexed,
+		"raw_content_copied":false,
+		"default_api_activated":false
+	}))
 }
 /// Moves a generation that is being built through the archive, to the end of the received
 /// records.
@@ -371,7 +378,14 @@ pub async fn replay_generation(
 	generation: uuid::Uuid,
 	max_seconds: u32,
 ) -> Result<Value> {
-	let version=sqlx::query("SELECT parser_version,reducer_version FROM edda_commander.generation WHERE id=$1::pg_catalog.text::pg_catalog.uuid").bind(generation.to_string()).fetch_one(&mut *db).await?;
+	let version = sqlx::query(
+		"SELECT parser_version,reducer_version \
+		FROM edda_commander.generation \
+		WHERE id=$1::pg_catalog.text::pg_catalog.uuid",
+	)
+	.bind(generation.to_string())
+	.fetch_one(&mut *db)
+	.await?;
 	edd_commander_state::require_supported_versions(
 		u32::try_from(version.get::<i32, _>("parser_version"))?,
 		u32::try_from(version.get::<i32, _>("reducer_version"))?,
@@ -481,7 +495,11 @@ where
 		)
 		.await?;
 	}
-	Ok(
-		json!({"status":"replayed_inactive","generation_id":generation,"replayed_records":replayed,"processed_through":checkpoint.processed_through().to_string(),"default_api_activated":false}),
-	)
+	Ok(json!({
+		"status":"replayed_inactive",
+		"generation_id":generation,
+		"replayed_records":replayed,
+		"processed_through":checkpoint.processed_through().to_string(),
+		"default_api_activated":false
+	}))
 }

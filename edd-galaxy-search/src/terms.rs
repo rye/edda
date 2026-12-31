@@ -21,7 +21,8 @@ pub(crate) async fn codes(
 		} else {
 			let _measured = measure::statement();
 			sqlx::query_scalar(
-				"SELECT code FROM galaxy.term WHERE vocabulary = $1 AND lower(name) = lower($2)",
+				"SELECT code FROM galaxy.term WHERE vocabulary = $1 \
+				AND lower(name) = lower($2)",
 			)
 			.bind(vocabulary.name)
 			.bind(name.trim())
@@ -66,7 +67,8 @@ pub(crate) fn names_of(vocabulary: &Vocabulary, column: &str) -> String {
 pub(crate) async fn faction(db: &mut PgConnection, name: &str) -> Result<i32, SearchError> {
 	let _measured = measure::statement();
 	let id: Option<i32> = sqlx::query_scalar(
-		"SELECT id FROM galaxy.faction WHERE lower(name) = lower($1) ORDER BY name = $1 DESC LIMIT 1",
+		"SELECT id FROM galaxy.faction WHERE lower(name) = lower($1) \
+		ORDER BY name = $1 DESC LIMIT 1",
 	)
 	.bind(name.trim())
 	.fetch_optional(db)

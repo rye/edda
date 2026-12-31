@@ -266,12 +266,28 @@ pub(crate) async fn installed(db: &mut PgConnection) -> Result<bool> {
 pub async fn generation_policy(db: &mut PgConnection) -> Result<GenerationPolicy> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
-	let result=async {
-        crate::repository::lock(&mut tx).await?;
-        let value:Value=if installed(&mut tx).await?{sqlx::query_scalar("SELECT edda_commander.generation_policy()").fetch_one(&mut *tx).await?}
-        else{sqlx::query_scalar("SELECT p.body||pg_catalog.jsonb_build_object('sha256',pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.body::pg_catalog.text,'UTF8')),'hex')) FROM (SELECT pg_catalog.jsonb_build_object('version',1,'revision',0,'configured',false,'resident_limit',4,'metadata_limit',4) AS body) p").fetch_one(&mut *tx).await?};
-        let policy:GenerationPolicy=serde_json::from_value(value)?;policy.validate()?;Ok::<_,anyhow::Error>(policy)
-    }.await;
+	let result = async {
+		crate::repository::lock(&mut tx).await?;
+		let value: Value = if installed(&mut tx).await? {
+			sqlx::query_scalar("SELECT edda_commander.generation_policy()")
+				.fetch_one(&mut *tx)
+				.await?
+		} else {
+			sqlx::query_scalar(
+				"SELECT p.body||pg_catalog.jsonb_build_object('sha256',\
+				pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.body::pg_catalog.text,\
+				'UTF8')),'hex')) \
+				FROM (SELECT pg_catalog.jsonb_build_object('version',1,'revision',0,\
+				'configured',false,'resident_limit',4,'metadata_limit',4) AS body) p",
+			)
+			.fetch_one(&mut *tx)
+			.await?
+		};
+		let policy: GenerationPolicy = serde_json::from_value(value)?;
+		policy.validate()?;
+		Ok::<_, anyhow::Error>(policy)
+	}
+	.await;
 	match result {
 		Ok(value) => {
 			tx.commit().await?;
@@ -292,12 +308,39 @@ pub async fn generation_policy(db: &mut PgConnection) -> Result<GenerationPolicy
 pub async fn generation_usage(db: &mut PgConnection) -> Result<GenerationUsage> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
-	let result=async {
-        crate::repository::lock(&mut tx).await?;
-        let value:Value=if installed(&mut tx).await?{sqlx::query_scalar("SELECT edda_commander.generation_usage()").fetch_one(&mut *tx).await?}
-        else{sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('total_metadata',count(*),'resident_generations',count(*),'pruned_checkpoints',0,'resident_payload_bytes',coalesce(sum(pg_catalog.octet_length(c.state_bytes)),0)) FROM edda_commander.generation g LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id").fetch_one(&mut *tx).await?};
-        let usage:GenerationUsage=serde_json::from_value(value)?;ensure!(usage.total_metadata<=128&&usage.resident_generations<=4&&usage.pruned_checkpoints<=128&&usage.aborted_generations.unwrap_or(0)<=128&&usage.total_metadata==usage.resident_generations+usage.pruned_checkpoints+usage.aborted_generations.unwrap_or(0)&&usage.resident_payload_bytes<=4_194_304,"generation inventory exceeds finite lifecycle bounds");Ok::<_,anyhow::Error>(usage)
-    }.await;
+	let result = async {
+		crate::repository::lock(&mut tx).await?;
+		let value: Value = if installed(&mut tx).await? {
+			sqlx::query_scalar("SELECT edda_commander.generation_usage()")
+				.fetch_one(&mut *tx)
+				.await?
+		} else {
+			sqlx::query_scalar(
+				"SELECT pg_catalog.jsonb_build_object('total_metadata',count(*),\
+				'resident_generations',count(*),'pruned_checkpoints',0,'resident_payload_bytes',\
+				coalesce(sum(pg_catalog.octet_length(c.state_bytes)),0)) \
+				FROM edda_commander.generation g \
+				LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id",
+			)
+			.fetch_one(&mut *tx)
+			.await?
+		};
+		let usage: GenerationUsage = serde_json::from_value(value)?;
+		ensure!(
+			usage.total_metadata <= 128
+				&& usage.resident_generations <= 4
+				&& usage.pruned_checkpoints <= 128
+				&& usage.aborted_generations.unwrap_or(0) <= 128
+				&& usage.total_metadata
+					== usage.resident_generations
+						+ usage.pruned_checkpoints
+						+ usage.aborted_generations.unwrap_or(0)
+				&& usage.resident_payload_bytes <= 4_194_304,
+			"generation inventory exceeds finite lifecycle bounds"
+		);
+		Ok::<_, anyhow::Error>(usage)
+	}
+	.await;
 	match result {
 		Ok(value) => {
 			tx.commit().await?;
@@ -397,23 +440,77 @@ pub(crate) async fn lifecycle(
 	let lock = WriterLock::try_acquire(db)
 		.await?
 		.context("another writer session prevents checkpoint lifecycle work")?;
-	let result=async {
-        let before=crate::verify_backup_archive(db,&root,&held,limits,None).await?;
-        before.authority.verify_archive(&root,&held)?;
-        if matches!(&action,Action::Setup){crate::rebind::install_rebind_migration(db).await?;install(db).await?;}
-        ensure!(installed(db).await?,"explicit generation lifecycle setup is required");
-        if matches!(&action,Action::PlanAbort(_)|Action::Abort(_)){ensure!(crate::generation_abort::installed(db).await?,"explicit abandoned-build setup is required");}
-        match action {
-            Action::Setup=>Ok(serde_json::to_value(generation_policy(db).await?)?),
-            Action::SetupAbort=>{crate::generation_abort::install(db).await?;Ok(serde_json::to_value(generation_usage(db).await?)?)},
-            Action::Status=>sql_port(db,"SELECT pg_catalog.jsonb_build_object('fence',edda_commander.generation_fence(),'usage',edda_commander.generation_usage()) WHERE $1::pg_catalog.jsonb IS NOT NULL",json!({})).await,
-            Action::Configure(request)=>sql_port(db,"SELECT edda_commander.generation_configure($1)",serde_json::to_value(request)?).await,
-            Action::Plan(ids)=>sql_port(db,"SELECT edda_commander.generation_plan($1)",json!(ids)).await,
-            Action::Reclaim(plan)=>sql_port(db,"SELECT edda_commander.generation_reclaim($1)",serde_json::to_value(plan)?).await,
-            Action::PlanAbort(ids)=>sql_port(db,"SELECT edda_commander.generation_abort_plan($1)",json!(ids)).await,
-            Action::Abort(plan)=>sql_port(db,"SELECT edda_commander.generation_abort($1)",serde_json::to_value(plan)?).await,
-        }
-    }.await;
+	let result = async {
+		let before = crate::verify_backup_archive(db, &root, &held, limits, None).await?;
+		before.authority.verify_archive(&root, &held)?;
+		if matches!(&action, Action::Setup) {
+			crate::rebind::install_rebind_migration(db).await?;
+			install(db).await?;
+		}
+		ensure!(
+			installed(db).await?,
+			"explicit generation lifecycle setup is required"
+		);
+		if matches!(&action, Action::PlanAbort(_) | Action::Abort(_)) {
+			ensure!(
+				crate::generation_abort::installed(db).await?,
+				"explicit abandoned-build setup is required"
+			);
+		}
+		match action {
+			Action::Setup => Ok(serde_json::to_value(generation_policy(db).await?)?),
+			Action::SetupAbort => {
+				crate::generation_abort::install(db).await?;
+				Ok(serde_json::to_value(generation_usage(db).await?)?)
+			}
+			Action::Status => {
+				sql_port(
+					db,
+					"SELECT pg_catalog.jsonb_build_object('fence',edda_commander.generation_fence(),\
+					'usage',edda_commander.generation_usage()) \
+					WHERE $1::pg_catalog.jsonb IS NOT NULL",
+					json!({}),
+				)
+				.await
+			}
+			Action::Configure(request) => {
+				sql_port(
+					db,
+					"SELECT edda_commander.generation_configure($1)",
+					serde_json::to_value(request)?,
+				)
+				.await
+			}
+			Action::Plan(ids) => {
+				sql_port(db, "SELECT edda_commander.generation_plan($1)", json!(ids)).await
+			}
+			Action::Reclaim(plan) => {
+				sql_port(
+					db,
+					"SELECT edda_commander.generation_reclaim($1)",
+					serde_json::to_value(plan)?,
+				)
+				.await
+			}
+			Action::PlanAbort(ids) => {
+				sql_port(
+					db,
+					"SELECT edda_commander.generation_abort_plan($1)",
+					json!(ids),
+				)
+				.await
+			}
+			Action::Abort(plan) => {
+				sql_port(
+					db,
+					"SELECT edda_commander.generation_abort($1)",
+					serde_json::to_value(plan)?,
+				)
+				.await
+			}
+		}
+	}
+	.await;
 	lock.release(db, result).await
 }
 /// Prepares the database for limits on generations and for deleting checkpoints, and

@@ -76,7 +76,16 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 		.await?
 		.context("complete lease missing")?;
 	edd_ingestion::finish(&mut runtime, &lease).await?;
-	let durable:Value=sqlx::query_scalar("SELECT jsonb_build_object('system',(SELECT jsonb_agg(to_jsonb(s)) FROM edda_catalog.system_catalog s),'body',(SELECT jsonb_agg(to_jsonb(b)) FROM edda_catalog.body_catalog b),'receipt',(SELECT receipt FROM edda_ingestion.work WHERE id=$1),'generation',(SELECT generation FROM edda_catalog.catalog_state WHERE singleton))").bind(&lease.job_id).fetch_one(&mut admin).await?;
+	let durable: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_object('system',(SELECT jsonb_agg(to_jsonb(s)) FROM \
+		edda_catalog.system_catalog s),'body',(SELECT jsonb_agg(to_jsonb(b)) FROM \
+		edda_catalog.body_catalog b),'receipt',(SELECT receipt FROM edda_ingestion.work \
+		WHERE id=$1),'generation',(SELECT generation FROM edda_catalog.catalog_state \
+		WHERE singleton))",
+	)
+	.bind(&lease.job_id)
+	.fetch_one(&mut admin)
+	.await?;
 	let pending = fixture(43, 43.0)?;
 	edd_ingestion::register_prepared_source(&mut runtime, &PreparedSource::inspect(&pending.0)?)
 		.await?;
@@ -124,13 +133,28 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 			&& restored["resource_observations_invalidated"] == 1
 			&& restored["files_deleted"] == false
 	);
-	let counts=sqlx::query("SELECT (SELECT count(*) FROM edda_ingestion.source_reference) AS refs,(SELECT count(*) FROM edda_ingestion.source_access WHERE state='missing') AS missing,(SELECT valid FROM edda_ingestion.resource_observation) AS valid").fetch_one(&mut admin).await?;
+	let counts = sqlx::query(
+		"SELECT (SELECT count(*) FROM edda_ingestion.source_reference) AS refs,(SELECT \
+		count(*) FROM edda_ingestion.source_access WHERE state='missing') AS missing,\
+		(SELECT valid FROM edda_ingestion.resource_observation) AS valid",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(
 		counts.get::<i64, _>("refs") == 2
 			&& counts.get::<i64, _>("missing") == 2
 			&& !counts.get::<bool, _>("valid")
 	);
-	let after:Value=sqlx::query_scalar("SELECT jsonb_build_object('system',(SELECT jsonb_agg(to_jsonb(s)) FROM edda_catalog.system_catalog s),'body',(SELECT jsonb_agg(to_jsonb(b)) FROM edda_catalog.body_catalog b),'receipt',(SELECT receipt FROM edda_ingestion.work WHERE id=$1),'generation',(SELECT generation FROM edda_catalog.catalog_state WHERE singleton))").bind(&lease.job_id).fetch_one(&mut admin).await?;
+	let after: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_object('system',(SELECT jsonb_agg(to_jsonb(s)) FROM \
+		edda_catalog.system_catalog s),'body',(SELECT jsonb_agg(to_jsonb(b)) FROM \
+		edda_catalog.body_catalog b),'receipt',(SELECT receipt FROM edda_ingestion.work \
+		WHERE id=$1),'generation',(SELECT generation FROM edda_catalog.catalog_state \
+		WHERE singleton))",
+	)
+	.bind(&lease.job_id)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(
 		durable == after,
 		"restore recovery changed permanent IDs or completed receipt"

@@ -315,8 +315,18 @@ mod tests {
 			json!({"opportunities":[], "footfall":{
 				"system_name":"Test", "visit":11, "uninhabited":true, "excluded":[9],
 				"candidates":[
-					{"body_id":5,"name":"Test B 5 b","sequence":sequence,"observed_at":"1970-01-01T00:01:40Z"},
-					{"body_id":7,"name":"Test B 4","sequence":12,"observed_at":"1970-01-01T00:01:40Z"}
+					{
+						"body_id":5,
+						"name":"Test B 5 b",
+						"sequence":sequence,
+						"observed_at":"1970-01-01T00:01:40Z"
+					},
+					{
+						"body_id":7,
+						"name":"Test B 4",
+						"sequence":12,
+						"observed_at":"1970-01-01T00:01:40Z"
+					}
 				]
 			}}),
 		)
@@ -341,7 +351,7 @@ mod tests {
 	fn said(commands: &[Command], phrase: &str) -> bool {
 		commands
 			.iter()
-			.any(|c| matches!(c,Command::Speak{text,..} if text.contains(phrase)))
+			.any(|c| matches!(c, Command::Speak{text, ..} if text.contains(phrase)))
 	}
 
 	#[test]
@@ -409,7 +419,7 @@ mod tests {
 		assert!(
 			walked
 				.iter()
-				.any(|c| matches!(c,Command::Retract{id} if id=="e15"))
+				.any(|c| matches!(c, Command::Retract{id} if id=="e15"))
 		);
 		p.commands(&evidence(17), 104).unwrap();
 		assert!(!said(

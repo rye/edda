@@ -213,7 +213,13 @@ async fn exact_locked_snapshot_accepts_only_consistent_raw_and_explicitly_marked
 	)
 	.fetch_one(&mut db)
 	.await?;
-	sqlx::query("UPDATE edda_commander.raw_index SET prefix_sha256=pg_catalog.repeat('a',64) WHERE source_sequence=2").execute(&mut db).await?;
+	sqlx::query(
+		"UPDATE edda_commander.raw_index \
+		SET prefix_sha256=pg_catalog.repeat('a',64) \
+		WHERE source_sequence=2",
+	)
+	.execute(&mut db)
+	.await?;
 	ensure!(
 		audit(&mut db, &root, &lock, None).await.is_err(),
 		"corrupt persisted prefix passed audit"

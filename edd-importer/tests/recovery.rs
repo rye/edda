@@ -74,20 +74,42 @@ async fn wait_checkpoint(admin: &mut PgConnection, child: &Child) -> Result<()> 
 		child.id().is_some(),
 		"worker exited before fault observation"
 	);
-	tokio::time::timeout(Duration::from_secs(6),async {
-        loop {
-            let seen:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND application_name='edd-import-work' AND wait_event='PgSleep' AND state='active' AND query LIKE 'UPDATE edda_ingestion.attempt SET state=%')").fetch_one(&mut *admin).await?;
-            if seen{return Ok::<_,anyhow::Error>(());}
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }).await??;
+	tokio::time::timeout(Duration::from_secs(6), async {
+		loop {
+			let seen: bool = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE \
+				datname=current_database() AND application_name='edd-import-work' AND \
+				wait_event='PgSleep' AND state='active' AND query LIKE \
+				'UPDATE edda_ingestion.attempt SET state=%')",
+			)
+			.fetch_one(&mut *admin)
+			.await?;
+			if seen {
+				return Ok::<_, anyhow::Error>(());
+			}
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	})
+	.await??;
 	Ok(())
 }
 async fn wait_backend_exit(admin: &mut PgConnection) -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(8),async {loop {
-        let count:i64=sqlx::query_scalar("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND application_name='edd-import-work'").fetch_one(&mut *admin).await?;
-        if count==0{return Ok::<_,anyhow::Error>(());}tokio::time::sleep(Duration::from_millis(20)).await;
-    }}).await??;
+	tokio::time::timeout(Duration::from_secs(8), async {
+		loop {
+			let count: i64 = sqlx::query_scalar(
+				"SELECT count(*) FROM pg_catalog.pg_stat_activity \
+				WHERE datname=current_database() \
+				AND application_name='edd-import-work'",
+			)
+			.fetch_one(&mut *admin)
+			.await?;
+			if count == 0 {
+				return Ok::<_, anyhow::Error>(());
+			}
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await??;
 	Ok(())
 }
 async fn stop(child: &mut Child, admin: &mut PgConnection, graceful: bool) -> Result<()> {
@@ -104,7 +126,16 @@ async fn stop(child: &mut Child, admin: &mut PgConnection, graceful: bool) -> Re
 	wait_backend_exit(admin).await
 }
 async fn delay_checkpoint(admin: &mut PgConnection) -> Result<()> {
-	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.delay_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(4);RETURN NEW;END $$;REVOKE ALL ON FUNCTION edda_ingestion.delay_checkpoint() FROM PUBLIC;CREATE TRIGGER delay_checkpoint BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION edda_ingestion.delay_checkpoint();").execute(admin).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_ingestion.delay_checkpoint() RETURNS trigger LANGUAGE \
+		plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(4);RETURN NEW;END $$;REVOKE ALL \
+		ON FUNCTION edda_ingestion.delay_checkpoint() \
+		FROM PUBLIC;CREATE TRIGGER delay_checkpoint BEFORE UPDATE ON \
+		edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION \
+		edda_ingestion.delay_checkpoint();",
+	)
+	.execute(admin)
+	.await?;
 	Ok(())
 }
 async fn remove_delay(admin: &mut PgConnection) -> Result<()> {
@@ -129,7 +160,23 @@ async fn cancelled_and_killed_workers_recover_fenced_work_without_partial_public
 	let mut admin = database.connect().await?;
 	edd_runtime::migrate(&mut admin).await?;
 	let _resources = resources::ResourceFixture::install(&mut admin).await?;
-	let public=common::Extract::from_systems(&[42u64,43].map(|id|json!({"system_address":id.to_string(),"name":format!("Public {id}"),"position_ly":PositionLy{x:f64::from(u32::try_from(id).expect("bounded fixture value")),y:0.0,z:0.0},"observed_at":null,"provider":"edsm","bodies":[common::body(1,"Public 1",json!([]),json!({"polonium":0.5}))]})),"worker-process-recovery")?;
+	let public = common::Extract::from_systems(
+		&[42u64, 43].map(|id| {
+			json!({
+				"system_address":id.to_string(),
+				"name":format!("Public {id}"),
+				"position_ly":PositionLy{
+					x:f64::from(u32::try_from(id).expect("bounded fixture value")),
+					y:0.0,
+					z:0.0
+				},
+				"observed_at":null,
+				"provider":"edsm",
+				"bodies":[common::body(1,"Public 1",json!([]),json!({"polonium":0.5}))]
+			})
+		}),
+		"worker-process-recovery",
+	)?;
 	edd_ingestion::register_prepared_source(&mut admin, &PreparedSource::inspect(&public.0)?)
 		.await?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
@@ -172,7 +219,8 @@ async fn cancelled_and_killed_workers_recover_fenced_work_without_partial_public
 			"uncommitted public generation escaped worker process"
 		);
 		let present: bool = sqlx::query_scalar(
-			"SELECT EXISTS(SELECT 1 FROM edda_catalog.system_catalog WHERE system_address=$1::numeric)",
+			"SELECT EXISTS(SELECT 1 FROM edda_catalog.system_catalog WHERE \
+			system_address=$1::numeric)",
 		)
 		.bind(i64::try_from(id).expect("bounded fixture value"))
 		.fetch_one(&mut admin)
@@ -277,9 +325,13 @@ async fn an_interrupt_between_two_jobs_stops_the_worker() -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(10), async {
 		loop {
 			ensure!(child.try_wait()?.is_none(), "worker exited early");
-			let held: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND application_name='edd-import-work' AND state='idle' AND clock_timestamp()-state_change>interval '500 milliseconds')")
-				.fetch_one(&mut admin)
-				.await?;
+			let held: bool = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE \
+				datname=current_database() AND application_name='edd-import-work' AND \
+				state='idle' AND clock_timestamp()-state_change>interval '500 milliseconds')",
+			)
+			.fetch_one(&mut admin)
+			.await?;
 			if held {
 				return Ok::<_, anyhow::Error>(());
 			}

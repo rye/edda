@@ -57,7 +57,20 @@ async fn fixture() -> Result<Fixture> {
 	})
 }
 async fn inventory(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('roles',(SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname,rolsuper,rolcanlogin,rolinherit,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconfig) ORDER BY oid) FROM pg_catalog.pg_roles WHERE rolname LIKE 'edd_%'),'members',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(m) ORDER BY roleid,member,grantor) FROM pg_catalog.pg_auth_members m),'settings',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(s) ORDER BY setdatabase,setrole) FROM pg_catalog.pg_db_role_setting s),'database',(SELECT pg_catalog.to_jsonb(d) FROM pg_catalog.pg_database d WHERE datname=pg_catalog.current_database()),'profile',edda_commander.configuration_status())").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('roles',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname,rolsuper,\
+		rolcanlogin,rolinherit,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,\
+		rolconfig) ORDER BY oid) FROM pg_catalog.pg_roles WHERE rolname LIKE 'edd_%'),\
+		'members',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(m) ORDER BY roleid,\
+		member,grantor) FROM pg_catalog.pg_auth_members m),'settings',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(s) ORDER BY setdatabase,setrole) FROM \
+		pg_catalog.pg_db_role_setting s),'database',(SELECT pg_catalog.to_jsonb(d) FROM \
+		pg_catalog.pg_database d WHERE datname=pg_catalog.current_database()),'profile',\
+		edda_commander.configuration_status())",
+	)
+	.fetch_one(db)
+	.await?)
 }
 
 #[tokio::test]
@@ -66,7 +79,12 @@ async fn each_private_capability_has_one_distinct_audited_login_without_credenti
 -> Result<()> {
 	let mut f = fixture().await?;
 	let before = edd_runtime::audit_commander_profile(&mut f.db).await?;
-	let connect:Option<String>=sqlx::query_scalar("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut f.db).await?;
+	let connect: Option<String> = sqlx::query_scalar(
+		"SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database \
+		WHERE datname=pg_catalog.current_database()",
+	)
+	.fetch_one(&mut f.db)
+	.await?;
 	for (suffix, cap, view, forbidden) in [
 		(
 			"writer",
@@ -145,7 +163,12 @@ async fn each_private_capability_has_one_distinct_audited_login_without_credenti
 			"idempotent enrollment changed role settings or managed state"
 		);
 	}
-	let after_connect:Option<String>=sqlx::query_scalar("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut f.db).await?;
+	let after_connect: Option<String> = sqlx::query_scalar(
+		"SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database \
+		WHERE datname=pg_catalog.current_database()",
+	)
+	.fetch_one(&mut f.db)
+	.await?;
 	ensure!(
 		connect == after_connect
 			&& before == edd_runtime::audit_commander_profile(&mut f.db).await?

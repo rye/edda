@@ -232,16 +232,25 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 			.spawn()?;
 		timeout(WAIT, async {
 			loop {
-				ensure!(child.try_wait()?.is_none(), "import exited: {}", fs::read_to_string(&stderr)?);
+				ensure!(
+					child.try_wait()?.is_none(),
+					"import exited: {}",
+					fs::read_to_string(&stderr)?
+				);
 				let waiting: bool = sqlx::query_scalar(
-					"SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = 144 AND NOT granted)"
-				).fetch_one(&mut db).await?;
+					"SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND \
+					objid = 144 AND NOT granted)",
+				)
+				.fetch_one(&mut db)
+				.await?;
 				if waiting {
 					break Ok::<_, anyhow::Error>(());
 				}
 				sleep(Duration::from_millis(50)).await;
 			}
-		}).await.context("waiting for the import transaction gate")??;
+		})
+		.await
+		.context("waiting for the import transaction gate")??;
 		edd_test_support::signal(child.id(), signal)?;
 		timeout(WAIT, async {
 			loop {

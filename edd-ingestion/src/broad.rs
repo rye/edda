@@ -261,7 +261,9 @@ fn from_row(row: &sqlx::postgres::PgRow) -> Result<Run> {
 		},
 	})
 }
-const ROW: &str = "SELECT *,id::text AS run_id_text,execution_token::text AS execution_text,encode(sha256(convert_to(frozen_plan::text,'UTF8')),'hex') AS actual_plan_hash FROM edda_ingestion.broad_scan_run WHERE id=$1::text::uuid";
+const ROW: &str = "SELECT *,id::text AS run_id_text,execution_token::text AS execution_text,\
+	encode(sha256(convert_to(frozen_plan::text,'UTF8')),'hex') AS actual_plan_hash \
+	FROM edda_ingestion.broad_scan_run WHERE id=$1::text::uuid";
 /// Reads a run and its progress.
 ///
 /// # Errors
@@ -330,7 +332,8 @@ pub async fn begin(
 			"resume requires the same unfinished artifact/parser generation"
 		);
 		let held: bool = sqlx::query_scalar(
-			"SELECT EXISTS(SELECT 1 FROM edda_ingestion.resource_reservation WHERE id=$1::text::uuid)",
+			"SELECT EXISTS(SELECT 1 FROM edda_ingestion.resource_reservation WHERE \
+			id=$1::text::uuid)",
 		)
 		.bind(previous.execution_token.to_string())
 		.fetch_one(&mut *tx)
@@ -339,7 +342,16 @@ pub async fn begin(
 			!held,
 			"review and release the prior scan reservation before resuming"
 		);
-		sqlx::query("UPDATE edda_ingestion.broad_scan_run SET execution_token=$2::text::uuid,fence=fence+1,state='running',reason='resumed_from_zero',updated_at=clock_timestamp() WHERE id=$1::text::uuid").bind(id.to_string()).bind(guard.id().to_string()).execute(&mut *tx).await?;
+		sqlx::query(
+			"UPDATE edda_ingestion.broad_scan_run \
+			SET execution_token=$2::text::uuid,fence=fence+1,state='running',\
+			reason='resumed_from_zero',updated_at=clock_timestamp() \
+			WHERE id=$1::text::uuid",
+		)
+		.bind(id.to_string())
+		.bind(guard.id().to_string())
+		.execute(&mut *tx)
+		.await?;
 		id
 	} else {
 		let plan = plan.context("new broad scan requires frozen selection")?;
@@ -359,7 +371,21 @@ pub async fn begin(
 				.bind(&raw)
 				.fetch_one(&mut *tx)
 				.await?;
-		sqlx::query("INSERT INTO edda_ingestion.broad_scan_run(id,artifact_sha256,normalizer_revision,frozen_plan,plan_sha256,execution_token,fence,state,reason,prefix_sha256) VALUES($1::text::uuid,$2,$3,$4,$5,$6::text::uuid,1,'running','frozen_plan',$7)").bind(id.to_string()).bind(&artifact).bind(i32::try_from(revision)?).bind(raw).bind(plan_hash).bind(guard.id().to_string()).bind(digest(b"")).execute(&mut *tx).await?;
+		sqlx::query(
+			"INSERT INTO edda_ingestion.broad_scan_run(id,artifact_sha256,\
+			normalizer_revision,frozen_plan,plan_sha256,execution_token,fence,state,reason,\
+			prefix_sha256) \
+			VALUES($1::text::uuid,$2,$3,$4,$5,$6::text::uuid,1,'running','frozen_plan',$7)",
+		)
+		.bind(id.to_string())
+		.bind(&artifact)
+		.bind(i32::try_from(revision)?)
+		.bind(raw)
+		.bind(plan_hash)
+		.bind(guard.id().to_string())
+		.bind(digest(b""))
+		.execute(&mut *tx)
+		.await?;
 		id
 	};
 	tx.commit().await?;
@@ -501,7 +527,23 @@ pub async fn commit_chunk(
 		.await?;
 	}
 	let p = chunk.progress;
-	sqlx::query("UPDATE edda_ingestion.broad_scan_run SET committed_records=$2,identity_records=$2,committed_chunks=$3,prefix_sha256=$4,admitted_systems=$5,admitted_bodies=$6,admitted_bytes=$7,deferred_systems=$8,reason='partial_committed_prefix',updated_at=clock_timestamp() WHERE id=$1::text::uuid").bind(run.id.to_string()).bind(i64::try_from(p.committed_records)?).bind(i64::try_from(p.committed_chunks)?).bind(&p.prefix_sha256).bind(i64::try_from(p.admitted_systems)?).bind(i64::try_from(p.admitted_bodies)?).bind(i64::try_from(p.admitted_bytes)?).bind(i64::try_from(p.deferred_systems)?).execute(&mut *tx).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.broad_scan_run \
+		SET committed_records=$2,identity_records=$2,committed_chunks=$3,\
+		prefix_sha256=$4,admitted_systems=$5,admitted_bodies=$6,admitted_bytes=$7,\
+		deferred_systems=$8,reason='partial_committed_prefix',\
+		updated_at=clock_timestamp() WHERE id=$1::text::uuid",
+	)
+	.bind(run.id.to_string())
+	.bind(i64::try_from(p.committed_records)?)
+	.bind(i64::try_from(p.committed_chunks)?)
+	.bind(&p.prefix_sha256)
+	.bind(i64::try_from(p.admitted_systems)?)
+	.bind(i64::try_from(p.admitted_bodies)?)
+	.bind(i64::try_from(p.admitted_bytes)?)
+	.bind(i64::try_from(p.deferred_systems)?)
+	.execute(&mut *tx)
+	.await?;
 	crate::validate_acquisition(&mut tx, guard).await?;
 	tx.commit().await?;
 	run.progress = p.clone();
@@ -533,7 +575,21 @@ pub async fn complete(
 	);
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
-	let changed=sqlx::query("UPDATE edda_ingestion.broad_scan_run SET state='complete',verified_eof=true,source_bytes=$4,reason='verified_eof_partial_coverage',updated_at=clock_timestamp() WHERE id=$1::text::uuid AND execution_token=$2::text::uuid AND fence=$3 AND state='running' AND committed_records=$5").bind(run.id.to_string()).bind(guard.id().to_string()).bind(run.fence).bind(i64::try_from(verified_source_bytes)?).bind(i64::try_from(run.progress.committed_records)?).execute(&mut *tx).await?.rows_affected();
+	let changed = sqlx::query(
+		"UPDATE edda_ingestion.broad_scan_run \
+		SET state='complete',verified_eof=true,source_bytes=$4,\
+		reason='verified_eof_partial_coverage',updated_at=clock_timestamp() \
+		WHERE id=$1::text::uuid AND execution_token=$2::text::uuid \
+		AND fence=$3 AND state='running' AND committed_records=$5",
+	)
+	.bind(run.id.to_string())
+	.bind(guard.id().to_string())
+	.bind(run.fence)
+	.bind(i64::try_from(verified_source_bytes)?)
+	.bind(i64::try_from(run.progress.committed_records)?)
+	.execute(&mut *tx)
+	.await?
+	.rows_affected();
 	ensure!(changed == 1, "broad completion lost its execution fence");
 	crate::validate_acquisition(&mut tx, guard).await?;
 	tx.commit().await?;
@@ -550,7 +606,18 @@ pub async fn complete(
 /// Returns an error if the code is not allowed, or the database fails.
 pub async fn fail(db: &mut PgConnection, run: &Run, reason: &str) -> Result<()> {
 	crate::code(reason, 64)?;
-	sqlx::query("UPDATE edda_ingestion.broad_scan_run SET state='failed',reason=$4,updated_at=clock_timestamp() WHERE id=$1::text::uuid AND execution_token=$2::text::uuid AND fence=$3 AND state='running'").bind(run.id.to_string()).bind(run.execution_token.to_string()).bind(run.fence).bind(reason).execute(db).await?;
+	sqlx::query(
+		"UPDATE edda_ingestion.broad_scan_run \
+		SET state='failed',reason=$4,updated_at=clock_timestamp() \
+		WHERE id=$1::text::uuid AND execution_token=$2::text::uuid \
+		AND fence=$3 AND state='running'",
+	)
+	.bind(run.id.to_string())
+	.bind(run.execution_token.to_string())
+	.bind(run.fence)
+	.bind(reason)
+	.execute(db)
+	.await?;
 	Ok(())
 }
 /// A run as JSON for the operator: its state, progress, limits and versions.
@@ -559,5 +626,23 @@ pub async fn fail(db: &mut PgConnection, run: &Run, reason: &str) -> Result<()> 
 /// `partial` even for a complete run.
 #[must_use]
 pub fn report(run: &Run) -> Value {
-	json!({"run_id":run.id.to_string(),"state":run.state,"verified_eof":run.state==RunState::Complete,"fence":run.fence,"artifact_sha256":run.artifact_sha256,"normalizer_revision":run.revision,"plan_sha256":run.plan_sha256,"restore_review_required":run.restore_review_required,"progress":run.progress,"limits":run.plan.limits,"resource_policy_revision":run.resume_resource_policy_revision.unwrap_or(run.plan.resource_policy_revision),"original_resource_policy_revision":run.plan.resource_policy_revision,"coverage":"partial","frozen_policy_revision":run.plan.selection["policy_revision"],"frozen_interest_revision":run.plan.selection["interest_revision"],"source_resume":"replay_from_zero_verified_prefix","retained_source_copy":false})
+	json!({
+		"run_id":run.id.to_string(),
+		"state":run.state,
+		"verified_eof":run.state==RunState::Complete,
+		"fence":run.fence,
+		"artifact_sha256":run.artifact_sha256,
+		"normalizer_revision":run.revision,
+		"plan_sha256":run.plan_sha256,
+		"restore_review_required":run.restore_review_required,
+		"progress":run.progress,
+		"limits":run.plan.limits,
+		"resource_policy_revision":run.resume_resource_policy_revision.unwrap_or(run.plan.resource_policy_revision),
+		"original_resource_policy_revision":run.plan.resource_policy_revision,
+		"coverage":"partial",
+		"frozen_policy_revision":run.plan.selection["policy_revision"],
+		"frozen_interest_revision":run.plan.selection["interest_revision"],
+		"source_resume":"replay_from_zero_verified_prefix",
+		"retained_source_copy":false
+	})
 }

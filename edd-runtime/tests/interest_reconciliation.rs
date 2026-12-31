@@ -197,7 +197,8 @@ async fn generation_adoption_is_explicit_audited_fenced_private_and_atomic() -> 
 	forged["raw_journal"] = json!({"private":"must-not-enter"});
 	ensure!(
 		sqlx::query(
-			"SELECT edda_cache.reconcile_interest($1,1,2,$2,$3,'operator','verified-replay')"
+			"SELECT edda_cache.reconcile_interest($1,1,2,$2,$3,'operator',\
+			'verified-replay')"
 		)
 		.bind(forged)
 		.bind(&old.source_generation)
@@ -217,7 +218,8 @@ async fn generation_adoption_is_explicit_audited_fenced_private_and_atomic() -> 
 			.map_or_else(|| malformed["source_generation"].to_string(), str::to_owned);
 		ensure!(
 			sqlx::query(
-				"SELECT edda_cache.reconcile_interest($1,1,2,$2,$3,'operator','verified-replay')"
+				"SELECT edda_cache.reconcile_interest($1,1,2,$2,$3,'operator',\
+				'verified-replay')"
 			)
 			.bind(malformed)
 			.bind(&old.source_generation)
@@ -290,7 +292,14 @@ async fn generation_adoption_is_explicit_audited_fenced_private_and_atomic() -> 
 		..request.clone()
 	};
 	// Fail after audit insertion, while updating its projection. Both must roll back.
-	sqlx::raw_sql("CREATE FUNCTION edda_cache.reject_adoption_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test-owned failure after audit insert';END $$;CREATE TRIGGER zz_reject_adoption_test BEFORE UPDATE ON edda_cache.interest FOR EACH ROW EXECUTE FUNCTION edda_cache.reject_adoption_test();").execute(&mut admin).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_cache.reject_adoption_test() RETURNS trigger LANGUAGE \
+		plpgsql AS $$ BEGIN RAISE EXCEPTION 'test-owned failure after audit insert';END \
+		$$;CREATE TRIGGER zz_reject_adoption_test BEFORE UPDATE ON edda_cache.interest \
+		FOR EACH ROW EXECUTE FUNCTION edda_cache.reject_adoption_test();",
+	)
+	.execute(&mut admin)
+	.await?;
 	let prior_guard = edd_catalog::retention::protection_revision(&mut admin).await?;
 	ensure!(reconcile_interest(&mut admin, &next).await.is_err());
 	sqlx::raw_sql("DROP TRIGGER zz_reject_adoption_test ON edda_cache.interest;DROP FUNCTION edda_cache.reject_adoption_test();").execute(&mut admin).await?;
@@ -301,7 +310,18 @@ async fn generation_adoption_is_explicit_audited_fenced_private_and_atomic() -> 
 		"failed adoption published audit, projection or guards"
 	);
 	// The audit is finite and never silently drops old evidence to accept more.
-	sqlx::query("INSERT INTO edda_cache.interest_reconciliation(commander_id,policy_revision,previous_interest_revision,adopted_interest_revision,previous_projection,adopted_projection,actor,reason,operator_login) SELECT a.commander_id,a.policy_revision,a.previous_interest_revision,a.adopted_interest_revision,a.previous_projection,a.adopted_projection,a.actor,a.reason,a.operator_login FROM edda_cache.interest_reconciliation a CROSS JOIN generate_series(1,4095)").execute(&mut admin).await?;
+	sqlx::query(
+		"INSERT INTO edda_cache.interest_reconciliation(commander_id,policy_revision,\
+		previous_interest_revision,adopted_interest_revision,previous_projection,\
+		adopted_projection,actor,reason,operator_login) \
+		SELECT a.commander_id,a.policy_revision,a.previous_interest_revision,\
+		a.adopted_interest_revision,a.previous_projection,a.adopted_projection,a.actor,\
+		a.reason,a.operator_login \
+		FROM edda_cache.interest_reconciliation a \
+		CROSS JOIN generate_series(1,4095)",
+	)
+	.execute(&mut admin)
+	.await?;
 	ensure!(
 		audit_count(&mut admin).await? == 4096
 			&& reconcile_interest(&mut admin, &next).await.is_err()

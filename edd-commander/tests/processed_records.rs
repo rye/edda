@@ -130,7 +130,8 @@ async fn processed_records_are_checked_against_the_archive_each_time() -> Result
 	] {
 		let set = |value: i32| {
 			sqlx::AssertSqlSafe(format!(
-				"UPDATE edda_commander.raw_index SET {column} = {value} WHERE source_sequence = 2"
+				"UPDATE edda_commander.raw_index SET {column} = {value} \
+				WHERE source_sequence = 2"
 			))
 		};
 		sqlx::raw_sql(set(wrong)).execute(&mut db).await?;

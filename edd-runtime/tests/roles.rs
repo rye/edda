@@ -44,7 +44,14 @@ fn interest(x: f64, revision: u64) -> CoarseInterest {
 	}
 }
 fn system(id: u64, x: f64) -> Value {
-	json!({"system_address":id.to_string(),"name":format!("Public {id}"),"position_ly":{"x":x,"y":0,"z":0},"observed_at":"2026-01-01T00:00:00Z","provider":"edsm","bodies":[body(1,"Public 1",json!([]),json!({"polonium":1}))]})
+	json!({
+		"system_address":id.to_string(),
+		"name":format!("Public {id}"),
+		"position_ly":{"x":x,"y":0,"z":0},
+		"observed_at":"2026-01-01T00:00:00Z",
+		"provider":"edsm",
+		"bodies":[body(1,"Public 1",json!([]),json!({"polonium":1}))]
+	})
 }
 
 #[test]
@@ -88,7 +95,14 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 	let fixture =
 		Extract::from_systems(&[system(42, 0.0), system(43, 300.0)], "role-public-fixture")?;
 	edd_catalog::load_extract(&mut admin, &fixture.0).await?;
-	sqlx::raw_sql("CREATE SCHEMA edda_private;CREATE TABLE edda_private.secret_data(value text);INSERT INTO edda_private.secret_data VALUES('synthetic private journal');REVOKE ALL ON SCHEMA edda_private FROM PUBLIC;").execute(&mut admin).await?;
+	sqlx::raw_sql(
+		"CREATE SCHEMA edda_private;CREATE TABLE edda_private.secret_data(value \
+		text);INSERT INTO edda_private.secret_data \
+		VALUES('synthetic private journal');REVOKE ALL ON SCHEMA edda_private \
+		FROM PUBLIC;",
+	)
+	.execute(&mut admin)
+	.await?;
 	configure_roles(&mut admin, &roles).await?;
 	configure_roles(&mut admin, &roles).await?;
 	sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -118,7 +132,14 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 	)))
 	.execute(&mut admin)
 	.await?;
-	sqlx::raw_sql("CREATE TEMP TABLE pg_roles AS SELECT * FROM pg_catalog.pg_roles;UPDATE pg_temp.pg_roles SET rolsuper=false,rolcreatedb=false,rolcreaterole=false,rolreplication=false,rolbypassrls=false;SET search_path=pg_temp,public,pg_catalog;").execute(&mut admin).await?;
+	sqlx::raw_sql(
+		"CREATE TEMP TABLE pg_roles AS SELECT * \
+		FROM pg_catalog.pg_roles;UPDATE pg_temp.pg_roles \
+		SET rolsuper=false,rolcreatedb=false,rolcreaterole=false,rolreplication=false,\
+		rolbypassrls=false;SET search_path=pg_temp,public,pg_catalog;",
+	)
+	.execute(&mut admin)
+	.await?;
 	ensure!(
 		verify_cache_service(&mut admin).await.is_err(),
 		"privileged session bypassed startup through role/metadata shadowing"
@@ -177,7 +198,13 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 	)
 	.await?;
 	ensure!(receipt.status == ReceiptStatus::Accepted);
-	sqlx::raw_sql("CREATE TEMP TABLE pin(system_id bigint);CREATE TEMP TABLE system_positions(system_id bigint,x_ly float8,y_ly float8,z_ly float8);SET search_path=pg_temp,public;").execute(&mut cache).await?;
+	sqlx::raw_sql(
+		"CREATE TEMP TABLE pin(system_id bigint);CREATE TEMP TABLE \
+		system_positions(system_id bigint,x_ly float8,y_ly float8,z_ly float8);SET \
+		search_path=pg_temp,public;",
+	)
+	.execute(&mut cache)
+	.await?;
 	ensure!(
 		edd_cache::refresh_protection(&mut cache)
 			.await?
@@ -186,7 +213,18 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 		"temporary lookup shadowing changed protection"
 	);
 	let mut invalid = cache.begin().await?;
-	let result=sqlx::query("INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,policy_revision,required_generation,frozen_policy,systems,reserved_bytes,expires_at,state,phase) SELECT $1,'forged',request,request_hash,policy_revision,required_generation,frozen_policy,systems,1,clock_timestamp()+interval '30 seconds','active','queued' FROM edda_cache.demand WHERE id=$2").bind(uuid::Uuid::new_v4().to_string()).bind(receipt.demand_id.as_deref()).execute(&mut *invalid).await;
+	let result = sqlx::query(
+		"INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,\
+		policy_revision,required_generation,frozen_policy,systems,reserved_bytes,\
+		expires_at,state,phase) \
+		SELECT $1,'forged',request,request_hash,policy_revision,required_generation,\
+		frozen_policy,systems,1,clock_timestamp()+interval '30 seconds','active',\
+		'queued' FROM edda_cache.demand WHERE id=$2",
+	)
+	.bind(uuid::Uuid::new_v4().to_string())
+	.bind(receipt.demand_id.as_deref())
+	.execute(&mut *invalid)
+	.await;
 	ensure!(
 		result.is_err(),
 		"direct demand insert bypassed reserved-byte enforcement"
@@ -203,7 +241,8 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 	for sql in [
 		"DELETE FROM edda_catalog.system_catalog",
 		"UPDATE edda_catalog.system_positions SET x_ly=999",
-		"INSERT INTO edda_catalog.system_catalog(system_address,canonical_name) VALUES(999,'private promotion')",
+		"INSERT INTO edda_catalog.system_catalog(system_address,canonical_name) \
+		VALUES(999,'private promotion')",
 		"DELETE FROM edda_catalog.body_observation",
 		"UPDATE edda_catalog.source_artifact SET manifest='{}'::jsonb",
 		"SELECT * FROM edda_private.secret_data",
@@ -218,9 +257,11 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 		"ALTER TABLE edda_catalog.system_catalog ADD COLUMN unauthorized text",
 		"CREATE TABLE edda_cache.unauthorized(value text)",
 		"CREATE FUNCTION public.unauthorized() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
-		"SELECT edda_retention.replace_guards(1,1,'forged',60,'{}'::bigint[],'{}'::text[])",
+		"SELECT edda_retention.replace_guards(1,1,'forged',60,'{}'::bigint[],\
+		'{}'::text[])",
 		"SELECT edda_retention.execute_eviction('00000000-0000-0000-0000-000000000000',1)",
-		"SELECT edda_ingestion.enqueue_interest('{}'::jsonb,repeat('a',64),100,clock_timestamp()+interval '1 hour')",
+		"SELECT edda_ingestion.enqueue_interest('{}'::jsonb,repeat('a',64),100,\
+		clock_timestamp()+interval '1 hour')",
 	] {
 		denied(&mut cache, sql).await?;
 	}
@@ -238,12 +279,29 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 			.is_err()
 	);
 	// RLS also limits direct minimum-view reads to the configured commander.
-	sqlx::query("INSERT INTO edda_cache.interest(commander_id,source_generation,source_revision,projection,revision) VALUES('other',$1,0,$2,1)").bind("c".repeat(64)).bind(serde_json::to_value(&other)?).execute(&mut admin).await?;
+	sqlx::query(
+		"INSERT INTO edda_cache.interest(commander_id,source_generation,source_revision,\
+		projection,revision) VALUES('other',$1,0,$2,1)",
+	)
+	.bind("c".repeat(64))
+	.bind(serde_json::to_value(&other)?)
+	.execute(&mut admin)
+	.await?;
 	let visible: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_cache.interest")
 		.fetch_one(&mut cache)
 		.await?;
 	ensure!(visible == 1, "runtime read another commander projection");
-	let forged = json!({"schema_version":1,"commander_id":"synthetic","source_generation":"b".repeat(64),"source_revision":2,"confirmed_position":{"x":0,"y":0,"z":0},"observed_at":null,"received_at_unix":null,"transport_gap":false,"material_inventory":{"polonium":999}});
+	let forged = json!({
+		"schema_version":1,
+		"commander_id":"synthetic",
+		"source_generation":"b".repeat(64),
+		"source_revision":2,
+		"confirmed_position":{"x":0,"y":0,"z":0},
+		"observed_at":null,
+		"received_at_unix":null,
+		"transport_gap":false,
+		"material_inventory":{"polonium":999}
+	});
 	ensure!(
 		sqlx::query("SELECT edda_cache.accept_interest($1)")
 			.bind(forged)

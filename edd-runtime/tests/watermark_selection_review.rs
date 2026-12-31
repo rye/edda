@@ -41,7 +41,8 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 	let source = common::Extract::from_systems(&systems, "watermark-idempotency-review")?;
 	edd_catalog::load_extract(&mut admin, &source.0).await?;
 	let now: String = sqlx::query_scalar(
-		"SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
+		"SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC',\
+		'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
 	)
 	.fetch_one(&mut admin)
 	.await?;

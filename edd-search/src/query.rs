@@ -76,7 +76,7 @@ impl MaterialFilters {
 				"{field} bounds must be finite and nonnegative"
 			);
 			ensure!(
-				!matches!((lo,hi),(Some(a),Some(b)) if a>b),
+				!matches!((lo, hi), (Some(a), Some(b)) if a>b),
 				"{field} minimum exceeds maximum"
 			);
 		}

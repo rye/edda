@@ -54,7 +54,8 @@ async fn answers(db: &mut PgConnection, pilot: &Pilot) -> Result<Value> {
 			"active_interest",
 		] {
 			let rows: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-				"SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]') FROM edda_commander.{name} t"
+				"SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]') \
+				FROM edda_commander.{name} t"
 			)))
 			.fetch_one(&mut *db)
 			.await
@@ -63,9 +64,13 @@ async fn answers(db: &mut PgConnection, pilot: &Pilot) -> Result<Value> {
 		}
 		tables
 	};
-	let functions: Value = sqlx::query_scalar("SELECT jsonb_build_array(edda_commander.configuration_status(),edda_commander.ingest_profile(),edda_commander.receipt_status(),(SELECT jsonb_agg(to_jsonb(p)) FROM edda_commander.raw_page(0,100) p))")
-		.fetch_one(&mut *db)
-		.await?;
+	let functions: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_array(edda_commander.configuration_status(),\
+		edda_commander.ingest_profile(),edda_commander.receipt_status(),(SELECT \
+		jsonb_agg(to_jsonb(p)) FROM edda_commander.raw_page(0,100) p))",
+	)
+	.fetch_one(&mut *db)
+	.await?;
 	let context = read_runtime_context(&mut *db, &pilot.profile.checkpoint)
 		.await?
 		.context("no context")?;
@@ -267,7 +272,14 @@ async fn the_database_refuses_a_row_that_names_another_commander() -> Result<()>
 	// The history of the first commander, with this authority and generation in it.
 	let transition = |authority: Uuid, previous: &Uuid, generation: &Uuid| {
 		format!(
-			"INSERT INTO edda_commander.authority_transition_all(profile_id,ordinal,operation_id,kind,previous,next,previous_generation,next_generation,through,prefix_sha256,previous_state_sha256,target_state_sha256,previous_parser,previous_reducer,target_parser,target_reducer,receipt,receipt_sha256) SELECT '{first}',1,gen_random_uuid(),'physical',authority,authority,'{previous}','{generation}',1,h,h,h,1,1,1,1,'{{}}',h FROM edda_commander.authority_anchor_all,repeat('a',64) h WHERE profile_id='{authority}'"
+			"INSERT INTO edda_commander.authority_transition_all(profile_id,ordinal,\
+			operation_id,kind,previous,next,previous_generation,next_generation,through,\
+			prefix_sha256,previous_state_sha256,target_state_sha256,previous_parser,\
+			previous_reducer,target_parser,target_reducer,receipt,receipt_sha256) \
+			SELECT '{first}',1,gen_random_uuid(),'physical',authority,authority,\
+			'{previous}','{generation}',1,h,h,h,1,1,1,1,'{{}}',h \
+			FROM edda_commander.authority_anchor_all,repeat('a',64) h \
+			WHERE profile_id='{authority}'"
 		)
 	};
 	// The key of this batch is random, so only the second commander has it.
@@ -281,25 +293,31 @@ async fn the_database_refuses_a_row_that_names_another_commander() -> Result<()>
 		(
 			"23503",
 			format!(
-				"UPDATE edda_commander.progress_all SET active_generation='{theirs}' WHERE profile_id='{first}'"
+				"UPDATE edda_commander.progress_all \
+				SET active_generation='{theirs}' WHERE profile_id='{first}'"
 			),
 		),
 		(
 			"23503",
 			format!(
-				"UPDATE edda_commander.api_authority_all SET generation_id='{theirs}' WHERE profile_id='{first}'"
+				"UPDATE edda_commander.api_authority_all \
+				SET generation_id='{theirs}' WHERE profile_id='{first}'"
 			),
 		),
 		(
 			"23503",
 			format!(
-				"UPDATE edda_commander.checkpoint_all SET profile_id='{first}' WHERE generation_id='{theirs}'"
+				"UPDATE edda_commander.checkpoint_all \
+				SET profile_id='{first}' WHERE generation_id='{theirs}'"
 			),
 		),
 		(
 			"23503",
 			format!(
-				"UPDATE edda_commander.raw_index_all SET profile_id='{first}',source_sequence=99,event_id=repeat('a',64),record_index=99 WHERE profile_id='{second}' AND source_sequence=5"
+				"UPDATE edda_commander.raw_index_all \
+				SET profile_id='{first}',source_sequence=99,event_id=repeat('a',64),\
+				record_index=99 WHERE profile_id='{second}' \
+				AND source_sequence=5"
 			),
 		),
 		("23503", transition(first, &theirs, &ours)),
@@ -308,7 +326,9 @@ async fn the_database_refuses_a_row_that_names_another_commander() -> Result<()>
 		(
 			"23514",
 			format!(
-				"UPDATE edda_commander.authority_anchor_all SET authority=(SELECT authority FROM edda_commander.authority_anchor_all WHERE profile_id='{second}') WHERE profile_id='{first}'"
+				"UPDATE edda_commander.authority_anchor_all \
+				SET authority=(SELECT authority FROM edda_commander.authority_anchor_all \
+				WHERE profile_id='{second}') WHERE profile_id='{first}'"
 			),
 		),
 		(

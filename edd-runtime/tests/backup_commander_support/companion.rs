@@ -87,7 +87,14 @@ async fn restore_into(
 		.into_iter()
 		.chain(f.roles.names().map(str::to_owned))
 	{
-		let closed: bool = sqlx::query_scalar("SELECT NOT rolcanlogin AND NOT pg_catalog.has_database_privilege(rolname,pg_catalog.current_database(),'CONNECT') FROM pg_catalog.pg_roles WHERE rolname=$1").bind(role).fetch_one(&mut db).await?;
+		let closed: bool = sqlx::query_scalar(
+			"SELECT NOT rolcanlogin \
+			AND NOT pg_catalog.has_database_privilege(rolname,pg_catalog.current_database(),\
+			'CONNECT') FROM pg_catalog.pg_roles WHERE rolname=$1",
+		)
+		.bind(role)
+		.fetch_one(&mut db)
+		.await?;
 		ensure!(closed, "companion restore opened a bound role");
 	}
 	for login in &f.authorization.logins {

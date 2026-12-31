@@ -88,7 +88,17 @@ async fn begin_apply(
 	Ok(())
 }
 async fn durable_state(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT jsonb_build_object('generation',(SELECT generation FROM edda_catalog.catalog_state WHERE singleton),'systems',(SELECT jsonb_agg(jsonb_build_array(id,system_address::text) ORDER BY id) FROM edda_catalog.system_catalog),'bodies',(SELECT jsonb_agg(jsonb_build_array(id,system_id,game_body_id) ORDER BY id) FROM edda_catalog.body_catalog),'checkpoints',(SELECT jsonb_agg(jsonb_build_array(id,state,receipt) ORDER BY id) FROM edda_ingestion.work WHERE state='complete'))").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT jsonb_build_object('generation',(SELECT generation FROM \
+		edda_catalog.catalog_state WHERE singleton),'systems',(SELECT \
+		jsonb_agg(jsonb_build_array(id,system_address::text) ORDER BY id) FROM \
+		edda_catalog.system_catalog),'bodies',(SELECT jsonb_agg(jsonb_build_array(id,\
+		system_id,game_body_id) ORDER BY id) FROM edda_catalog.body_catalog),\
+		'checkpoints',(SELECT jsonb_agg(jsonb_build_array(id,state,receipt) ORDER BY id) \
+		FROM edda_ingestion.work WHERE state='complete'))",
+	)
+	.fetch_one(db)
+	.await?)
 }
 async fn restricted(database: &IsolatedDatabase, login: &str) -> Result<PgConnection> {
 	let mut db = PgConnection::connect_with(&database.options().username(login)).await?;
@@ -163,7 +173,13 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 	let mut cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;
 	let mut admin = database.connect().await?;
-	let settings=sqlx::query("SELECT current_setting('fsync') AS fsync,current_setting('synchronous_commit') AS sync,current_setting('listen_addresses') AS listen,current_setting('max_connections') AS connections").fetch_one(&mut admin).await?;
+	let settings = sqlx::query(
+		"SELECT current_setting('fsync') AS fsync,current_setting('synchronous_commit') \
+		AS sync,current_setting('listen_addresses') AS listen,\
+		current_setting('max_connections') AS connections",
+	)
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(
 		settings.get::<String, _>("fsync") == "on"
 			&& settings.get::<String, _>("sync") == "on"
@@ -237,7 +253,13 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 	let pid = tokio::time::timeout(Duration::from_secs(3), receive).await??;
 	let deadline = Instant::now() + Duration::from_secs(2);
 	loop {
-		let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND state='active' AND query='SELECT pg_sleep(10)')").bind(pid).fetch_one(&mut admin).await?;
+		let active: bool = sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND state='active' AND \
+			query='SELECT pg_sleep(10)')",
+		)
+		.bind(pid)
+		.fetch_one(&mut admin)
+		.await?;
 		if active {
 			break;
 		}

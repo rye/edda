@@ -260,12 +260,39 @@ FROM edda_catalog.system_positions p
 WHERE public.cube(ARRAY[x_ly,y_ly,z_ly]) <@ public.cube_enlarge(public.cube(ARRAY[$1::float8,$2::float8,$3::float8]),$4::float8,3)
   AND public.cube(ARRAY[x_ly,y_ly,z_ly]) <-> public.cube(ARRAY[$1::float8,$2::float8,$3::float8]) <= $4::float8
 ").bind(request.center.x).bind(request.center.y).bind(request.center.z).bind(request.radius_ly).fetch_one(&mut *db).await?;
-	let tier_rows=sqlx::query("SELECT a.provider,c.tier,c.status,count(*) AS source_systems FROM edda_catalog.source_system_coverage c JOIN edda_catalog.source_artifact a USING(artifact_key) JOIN edda_catalog.system_positions p ON p.system_id=c.system_id WHERE public.cube(ARRAY[p.x_ly,p.y_ly,p.z_ly]) <@ public.cube_enlarge(public.cube(ARRAY[$1::float8,$2::float8,$3::float8]),$4::float8,3) AND public.cube(ARRAY[p.x_ly,p.y_ly,p.z_ly]) <-> public.cube(ARRAY[$1::float8,$2::float8,$3::float8]) <= $4::float8 GROUP BY a.provider,c.tier,c.status ORDER BY a.provider,c.tier,c.status")
-        .bind(request.center.x).bind(request.center.y).bind(request.center.z).bind(request.radius_ly).fetch_all(&mut *db).await?;
+	let tier_rows = sqlx::query(
+		"SELECT a.provider,c.tier,c.status,count(*) AS source_systems \
+		FROM edda_catalog.source_system_coverage c \
+		JOIN edda_catalog.source_artifact a USING(artifact_key) \
+		JOIN edda_catalog.system_positions p ON p.system_id=c.system_id \
+		WHERE public.cube(ARRAY[p.x_ly,p.y_ly,p.z_ly]) <@ \
+		public.cube_enlarge(public.cube(ARRAY[$1::float8,$2::float8,$3::float8]),\
+		$4::float8,3) \
+		AND public.cube(ARRAY[p.x_ly,p.y_ly,p.z_ly]) <-> public.cube(ARRAY[$1::float8,\
+		$2::float8,$3::float8]) <= $4::float8 \
+		GROUP BY a.provider,c.tier,c.status \
+		ORDER BY a.provider,c.tier,c.status",
+	)
+	.bind(request.center.x)
+	.bind(request.center.y)
+	.bind(request.center.z)
+	.bind(request.radius_ly)
+	.fetch_all(&mut *db)
+	.await?;
 	let has_evicted_materials = tier_rows.iter().any(|r| {
 		r.get::<String, _>("tier") == "body_materials" && r.get::<String, _>("status") == "evicted"
 	});
-	let tiers = tier_rows.into_iter().map(|r|json!({"provider":r.get::<String,_>("provider"),"tier":r.get::<String,_>("tier"),"status":r.get::<String,_>("status"),"source_systems":r.get::<i64,_>("source_systems")})).collect::<Vec<_>>();
+	let tiers = tier_rows
+		.into_iter()
+		.map(|r| {
+			json!({
+				"provider":r.get::<String, _>("provider"),
+				"tier":r.get::<String, _>("tier"),
+				"status":r.get::<String, _>("status"),
+				"source_systems":r.get::<i64, _>("source_systems")
+			})
+		})
+		.collect::<Vec<_>>();
 	Ok(Nearby {
 		systems: retained.get("systems"),
 		with_bodies: retained.get("systems_with_body_observations"),

@@ -70,22 +70,28 @@ impl CommanderDatabase {
 	/// How far the journal is processed. It reads small indexed metadata only: no
 	/// checkpoint or raw history.
 	pub(crate) async fn fence(db: &mut Connection) -> Result<FenceRow> {
-		Ok(sqlx::query("SELECT generation_id::pg_catalog.text,processed_through::pg_catalog.text,received_through::pg_catalog.text,transport_gap FROM edda_commander.active_context")
-			.try_map(|row: PgRow| {
-				Ok(FenceRow {
-					generation_id: row.try_get("generation_id")?,
-					processed_through: row.try_get("processed_through")?,
-					received_through: row.try_get("received_through")?,
-					transport_gap: row.try_get("transport_gap")?,
-				})
+		Ok(sqlx::query(
+			"SELECT generation_id::pg_catalog.text,processed_through::pg_catalog.text,\
+			received_through::pg_catalog.text,transport_gap \
+			FROM edda_commander.active_context",
+		)
+		.try_map(|row: PgRow| {
+			Ok(FenceRow {
+				generation_id: row.try_get("generation_id")?,
+				processed_through: row.try_get("processed_through")?,
+				received_through: row.try_get("received_through")?,
+				transport_gap: row.try_get("transport_gap")?,
 			})
-			.fetch_one(&mut **db)
-			.await?)
+		})
+		.fetch_one(&mut **db)
+		.await?)
 	}
 
 	pub(crate) async fn interest(db: &mut Connection) -> Result<Option<InterestRow>> {
 		Ok(sqlx::query(
-			"SELECT commander_id,source_generation,source_revision::pg_catalog.text,confirmed_position,observed_at,received_at_unix::pg_catalog.text,transport_gap FROM edda_commander.active_interest",
+			"SELECT commander_id,source_generation,source_revision::pg_catalog.text,\
+			confirmed_position,observed_at,received_at_unix::pg_catalog.text,\
+			transport_gap FROM edda_commander.active_interest",
 		)
 		.try_map(|row: PgRow| {
 			Ok(InterestRow {

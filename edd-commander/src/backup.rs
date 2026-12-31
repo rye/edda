@@ -372,25 +372,79 @@ pub(crate) async fn verify_archive(
 	};
 	budget(started, limits.max_seconds)?;
 	let mut tx = db.begin().await?;
-	let prior=sqlx::query("SELECT pg_catalog.current_setting('search_path') AS path,pg_catalog.current_setting('statement_timeout') AS statement,pg_catalog.current_setting('lock_timeout') AS lock,pg_catalog.current_setting('TimeZone') AS zone,pg_catalog.current_setting('bytea_output') AS bytea,pg_catalog.current_setting('extra_float_digits') AS digits").fetch_one(&mut *tx).await?;
-	let result=async {
-        sqlx::query("SET LOCAL search_path=pg_catalog,pg_temp").execute(&mut *tx).await?;
-        sqlx::query("SET LOCAL TimeZone='UTC'").execute(&mut *tx).await?;
-        sqlx::query("SET LOCAL bytea_output='hex'").execute(&mut *tx).await?;
-        sqlx::query("SET LOCAL extra_float_digits=3").execute(&mut *tx).await?;
-        let remaining=Duration::from_secs(u64::from(limits.max_seconds)).saturating_sub(started.elapsed()).as_millis();
-        ensure!(remaining>0,"commander backup deadline exceeded before SQL audit");
-        sqlx::query("SELECT pg_catalog.set_config('statement_timeout',$1,true),pg_catalog.set_config('lock_timeout',$2,true)")
-            .bind(format!("{}ms",remaining.min(5000))).bind(format!("{}ms",remaining.min(2000))).execute(&mut *tx).await?;
-        let operator:bool=sqlx::query_scalar("SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r WHERE r.rolname IN(current_user,session_user)").fetch_one(&mut *tx).await?;
-        ensure!(operator,"commander backup requires current and session operator authority");
-        crate::lock_commander_metadata(&mut tx).await?;
-        ensure!(!crate::commanders::writer_lock_held(&mut tx,true).await?,"commander backup refuses another online writer session");
-        audit(&mut tx,&archive,held_lock,limits,started,mode).await
-    }.await;
+	let prior = sqlx::query(
+		"SELECT pg_catalog.current_setting('search_path') AS path,\
+		pg_catalog.current_setting('statement_timeout') AS statement,\
+		pg_catalog.current_setting('lock_timeout') AS lock,\
+		pg_catalog.current_setting('TimeZone') AS zone,\
+		pg_catalog.current_setting('bytea_output') AS bytea,\
+		pg_catalog.current_setting('extra_float_digits') AS digits",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
+	let result = async {
+		sqlx::query("SET LOCAL search_path=pg_catalog,pg_temp")
+			.execute(&mut *tx)
+			.await?;
+		sqlx::query("SET LOCAL TimeZone='UTC'")
+			.execute(&mut *tx)
+			.await?;
+		sqlx::query("SET LOCAL bytea_output='hex'")
+			.execute(&mut *tx)
+			.await?;
+		sqlx::query("SET LOCAL extra_float_digits=3")
+			.execute(&mut *tx)
+			.await?;
+		let remaining = Duration::from_secs(u64::from(limits.max_seconds))
+			.saturating_sub(started.elapsed())
+			.as_millis();
+		ensure!(
+			remaining > 0,
+			"commander backup deadline exceeded before SQL audit"
+		);
+		sqlx::query(
+			"SELECT pg_catalog.set_config('statement_timeout',$1,true),\
+			pg_catalog.set_config('lock_timeout',$2,true)",
+		)
+		.bind(format!("{}ms", remaining.min(5000)))
+		.bind(format!("{}ms", remaining.min(2000)))
+		.execute(&mut *tx)
+		.await?;
+		let operator: bool = sqlx::query_scalar(
+			"SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,\
+			'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r \
+			WHERE r.rolname IN(current_user,session_user)",
+		)
+		.fetch_one(&mut *tx)
+		.await?;
+		ensure!(
+			operator,
+			"commander backup requires current and session operator authority"
+		);
+		crate::lock_commander_metadata(&mut tx).await?;
+		ensure!(
+			!crate::commanders::writer_lock_held(&mut tx, true).await?,
+			"commander backup refuses another online writer session"
+		);
+		audit(&mut tx, &archive, held_lock, limits, started, mode).await
+	}
+	.await;
 	if let Ok(snapshot) = result {
-		sqlx::query("SELECT pg_catalog.set_config('search_path',$1,true),pg_catalog.set_config('statement_timeout',$2,true),pg_catalog.set_config('lock_timeout',$3,true),pg_catalog.set_config('TimeZone',$4,true),pg_catalog.set_config('bytea_output',$5,true),pg_catalog.set_config('extra_float_digits',$6,true)")
-                 .bind(prior.get::<String,_>("path")).bind(prior.get::<String,_>("statement")).bind(prior.get::<String,_>("lock")).bind(prior.get::<String,_>("zone")).bind(prior.get::<String,_>("bytea")).bind(prior.get::<String,_>("digits")).execute(&mut *tx).await?;
+		sqlx::query(
+			"SELECT pg_catalog.set_config('search_path',$1,true),\
+			pg_catalog.set_config('statement_timeout',$2,true),\
+			pg_catalog.set_config('lock_timeout',$3,true),pg_catalog.set_config('TimeZone',\
+			$4,true),pg_catalog.set_config('bytea_output',$5,true),\
+			pg_catalog.set_config('extra_float_digits',$6,true)",
+		)
+		.bind(prior.get::<String, _>("path"))
+		.bind(prior.get::<String, _>("statement"))
+		.bind(prior.get::<String, _>("lock"))
+		.bind(prior.get::<String, _>("zone"))
+		.bind(prior.get::<String, _>("bytea"))
+		.bind(prior.get::<String, _>("digits"))
+		.execute(&mut *tx)
+		.await?;
 		tx.commit().await?;
 		Ok(snapshot)
 	} else {
@@ -424,7 +478,8 @@ async fn audit(
 	let mut metadata = Sha256::new();
 	metadata.update(crate::identity::BACKUP_DOMAIN);
 	let migrations: Vec<BackupMigration> = sqlx::query(
-		"SELECT version,sha256 FROM edda_commander.schema_migration ORDER BY version LIMIT $1",
+		"SELECT version,sha256 FROM edda_commander.schema_migration \
+		ORDER BY version LIMIT $1",
 	)
 	.bind(i64::try_from(MIGRATIONS.len() + 1)?)
 	.fetch_all(&mut *db)
@@ -474,7 +529,10 @@ async fn audit(
 				"commander generation policy report differs from metadata"
 			);
 		}
-		let hash:String=sqlx::query_scalar("SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((pg_catalog.to_jsonb(p)-'singleton'-'updated_at')::pg_catalog.text,'UTF8')),'hex') FROM edda_commander.generation_policy p WHERE singleton").fetch_one(&mut *db).await?;
+		let hash:String=sqlx::query_scalar("SELECT \
+			pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((pg_catalog.to_jsonb(p)-'singleton'-'updated_at')::pg_catalog.text,\
+			'UTF8')),'hex') FROM edda_commander.generation_policy p \
+			WHERE singleton").fetch_one(&mut *db).await?;
 		ensure!(
 			policy.sha256 == hash,
 			"commander generation policy hash differs"
@@ -592,7 +650,8 @@ async fn audit(
 	let mut permitted_tip: Option<ApiAuthority> = None;
 	if rebind_table {
 		let rebind: Option<Value> = sqlx::query_scalar(
-			"SELECT pg_catalog.to_jsonb(r) FROM edda_commander.physical_rebind r WHERE singleton",
+			"SELECT pg_catalog.to_jsonb(r) \
+			FROM edda_commander.physical_rebind r WHERE singleton",
 		)
 		.fetch_optional(&mut *db)
 		.await?;
@@ -633,7 +692,8 @@ async fn audit(
 	}
 	if upgrades {
 		let upgrade: Option<Value> = sqlx::query_scalar(
-			"SELECT pg_catalog.to_jsonb(u) FROM edda_commander.parser_upgrade u WHERE singleton",
+			"SELECT pg_catalog.to_jsonb(u) \
+			FROM edda_commander.parser_upgrade u WHERE singleton",
 		)
 		.fetch_optional(&mut *db)
 		.await?;
@@ -680,7 +740,13 @@ async fn audit(
 		progress["prefix_sha256"] == prefix,
 		"commander progress differs from exact raw prefix"
 	);
-	let extents=sqlx::query("SELECT first_sequence::pg_catalog.text AS first,last_sequence::pg_catalog.text AS last FROM edda_commander.receipt_extent ORDER BY first_sequence LIMIT 2").fetch_all(&mut *db).await?;
+	let extents = sqlx::query(
+		"SELECT first_sequence::pg_catalog.text AS first,last_sequence::pg_catalog.text \
+		AS last FROM edda_commander.receipt_extent \
+		ORDER BY first_sequence LIMIT 2",
+	)
+	.fetch_all(&mut *db)
+	.await?;
 	ensure!(
 		if through == 0 {
 			extents.is_empty()
@@ -800,7 +866,27 @@ async fn generations(
 	} else {
 		"'building'"
 	};
-	let summary=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.count(*) AS total,pg_catalog.count(*) FILTER(WHERE g.state IN('active','building') OR ({payload})='resident') AS resident,pg_catalog.count(*) FILTER(WHERE ({payload})='pruned') AS pruned,pg_catalog.count(*) FILTER(WHERE g.state='aborted') AS aborted,pg_catalog.count(*) FILTER(WHERE c.state_bytes IS NOT NULL) AS blobs,pg_catalog.count(*) FILTER(WHERE g.state NOT IN({states}) OR (c.generation_id IS NULL AND g.state NOT IN({empty_states})) OR (c.generation_id IS NOT NULL AND (({payload}) IS NULL OR ({payload}) NOT IN({payloads}) OR ({declared_length}) IS NULL OR ({declared_length}) NOT BETWEEN 2 AND $1 OR (({payload})='resident' AND (g.state='aborted' OR c.state_bytes IS NULL OR pg_catalog.octet_length(c.state_bytes) IS DISTINCT FROM ({declared_length}))) OR (({payload})='pruned' AND (g.state<>'retired' OR c.state_bytes IS NOT NULL)) OR (({payload})='aborted' AND (g.state<>'aborted' OR c.state_bytes IS NOT NULL)) OR (g.state='aborted' AND ({payload})<>'aborted')))) AS invalid FROM edda_commander.generation g LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id"))).bind(i32::try_from(profile.checkpoint.max_bytes)?).fetch_one(&mut *db).await?;
+	let summary = sqlx::query(sqlx::AssertSqlSafe(format!(
+		"SELECT pg_catalog.count(*) AS total,pg_catalog.count(*) FILTER(WHERE g.state \
+		IN('active','building') OR ({payload})='resident') AS resident,\
+		pg_catalog.count(*) FILTER(WHERE ({payload})='pruned') AS pruned,\
+		pg_catalog.count(*) FILTER(WHERE g.state='aborted') AS aborted,\
+		pg_catalog.count(*) FILTER(WHERE c.state_bytes IS NOT NULL) AS blobs,\
+		pg_catalog.count(*) FILTER(WHERE g.state NOT IN({states}) OR (c.generation_id IS \
+		NULL AND g.state NOT IN({empty_states})) OR (c.generation_id IS NOT NULL AND \
+		(({payload}) IS NULL OR ({payload}) NOT IN({payloads}) OR ({declared_length}) IS \
+		NULL OR ({declared_length}) NOT BETWEEN 2 AND $1 OR (({payload})='resident' AND \
+		(g.state='aborted' OR c.state_bytes IS NULL OR \
+		pg_catalog.octet_length(c.state_bytes) IS DISTINCT FROM ({declared_length}))) OR \
+		(({payload})='pruned' AND (g.state<>'retired' OR c.state_bytes IS NOT NULL)) OR \
+		(({payload})='aborted' AND (g.state<>'aborted' OR c.state_bytes IS NOT NULL)) OR \
+		(g.state='aborted' AND ({payload})<>'aborted')))) AS invalid \
+		FROM edda_commander.generation g \
+		LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id"
+	)))
+	.bind(i32::try_from(profile.checkpoint.max_bytes)?)
+	.fetch_one(&mut *db)
+	.await?;
 	let total = u32::try_from(summary.get::<i64, _>("total"))?;
 	let resident = u32::try_from(summary.get::<i64, _>("resident"))?;
 	let pruned = u32::try_from(summary.get::<i64, _>("pruned"))?;
@@ -817,7 +903,23 @@ async fn generations(
 			&& summary.get::<i64, _>("invalid") == 0,
 		"commander generation/payload inventory exceeds bounded policy"
 	);
-	let rows=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT g.id::pg_catalog.text,g.parser_version,g.reducer_version,g.state,pg_catalog.to_jsonb(g) AS generation,c.generation_id IS NOT NULL AS checkpoint_present,({payload}) AS payload_state,c.state_sha256,c.processed_through::pg_catalog.text,c.prefix_sha256,c.confirmed_position,c.observed_at,c.received_at_unix::pg_catalog.text,CASE WHEN c.generation_id IS NOT NULL AND (c.state_bytes IS NULL OR pg_catalog.octet_length(c.state_bytes)<=$1) THEN pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.to_jsonb(c)::pg_catalog.text,'UTF8')),'hex') END AS checkpoint_hash FROM edda_commander.generation g LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id ORDER BY g.id LIMIT 129"))).bind(i32::try_from(profile.checkpoint.max_bytes)?).fetch_all(&mut *db).await?;
+	let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+		"SELECT g.id::pg_catalog.text,g.parser_version,g.reducer_version,g.state,\
+		pg_catalog.to_jsonb(g) AS generation,c.generation_id IS NOT NULL \
+		AS checkpoint_present,({payload}) AS payload_state,c.state_sha256,\
+		c.processed_through::pg_catalog.text,c.prefix_sha256,c.confirmed_position,\
+		c.observed_at,c.received_at_unix::pg_catalog.text,CASE WHEN c.generation_id IS \
+		NOT NULL \
+		AND (c.state_bytes IS NULL OR pg_catalog.octet_length(c.state_bytes)<=$1) THEN \
+		pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.to_jsonb(c)::pg_catalog.text,\
+		'UTF8')),'hex') END AS checkpoint_hash \
+		FROM edda_commander.generation g \
+		LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id \
+		ORDER BY g.id LIMIT 129"
+	)))
+	.bind(i32::try_from(profile.checkpoint.max_bytes)?)
+	.fetch_all(&mut *db)
+	.await?;
 	ensure!(
 		rows.len() == total as usize && rows.len() <= metadata_limit as usize,
 		"commander generation history differs from bounded inventory"
@@ -838,7 +940,18 @@ async fn generations(
 		absorb(&mut hash, &row.get::<Value, _>("generation"))?;
 		let state: GenerationState = row.try_get("state")?;
 		if state == GenerationState::Aborted {
-			let referenced:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_commander.physical_rebind r WHERE r.intent->'previous'->>'generation_id'=$1 OR r.intent->'next'->>'generation_id'=$1) OR EXISTS(SELECT 1 FROM edda_commander.progress WHERE active_generation=$1::pg_catalog.uuid) OR EXISTS(SELECT 1 FROM edda_commander.api_authority WHERE generation_id=$1::pg_catalog.uuid)").bind(row.get::<String,_>("id")).fetch_one(&mut *db).await?;
+			let referenced: bool = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT 1 FROM edda_commander.physical_rebind r WHERE \
+				r.intent->'previous'->>'generation_id'=$1 OR \
+				r.intent->'next'->>'generation_id'=$1) \
+				OR EXISTS(SELECT 1 FROM edda_commander.progress WHERE \
+				active_generation=$1::pg_catalog.uuid) \
+				OR EXISTS(SELECT 1 FROM edda_commander.api_authority WHERE \
+				generation_id=$1::pg_catalog.uuid)",
+			)
+			.bind(row.get::<String, _>("id"))
+			.fetch_one(&mut *db)
+			.await?;
 			ensure!(
 				aborts && !referenced,
 				"aborted generation is unsupported or protected"
@@ -860,7 +973,13 @@ async fn generations(
 		let expected = if n == 0 {
 			"0".repeat(64)
 		} else {
-			sqlx::query_scalar("SELECT prefix_sha256 FROM edda_commander.raw_index WHERE source_sequence=$1::pg_catalog.text::pg_catalog.numeric").bind(n.to_string()).fetch_one(&mut *db).await?
+			sqlx::query_scalar(
+				"SELECT prefix_sha256 FROM edda_commander.raw_index \
+				WHERE source_sequence=$1::pg_catalog.text::pg_catalog.numeric",
+			)
+			.bind(n.to_string())
+			.fetch_one(&mut *db)
+			.await?
 		};
 		ensure!(
 			row.get::<String, _>("prefix_sha256") == expected,
@@ -903,7 +1022,17 @@ async fn generations(
 				policy.is_some() && state == GenerationState::Retired,
 				"only retired derived payloads may be pruned"
 			);
-			let referenced:bool=sqlx::query_scalar(if upgrades {"SELECT edda_commander.generation_operational_reference($1::pg_catalog.text::pg_catalog.uuid)"}else{"SELECT EXISTS(SELECT 1 FROM edda_commander.physical_rebind r WHERE r.intent->'previous'->>'generation_id'=$1 OR r.intent->'next'->>'generation_id'=$1)"}).bind(row.get::<String,_>("id")).fetch_one(&mut *db).await?;
+			let referenced: bool = sqlx::query_scalar(if upgrades {
+				"SELECT \
+				edda_commander.generation_operational_reference($1::pg_catalog.text::pg_catalog.uuid)"
+			} else {
+				"SELECT EXISTS(SELECT 1 FROM edda_commander.physical_rebind r WHERE \
+				r.intent->'previous'->>'generation_id'=$1 OR \
+				r.intent->'next'->>'generation_id'=$1)"
+			})
+			.bind(row.get::<String, _>("id"))
+			.fetch_one(&mut *db)
+			.await?;
 			ensure!(
 				!referenced,
 				"physical rebind proof references a pruned checkpoint"
@@ -913,7 +1042,15 @@ async fn generations(
 		payloads += 1;
 		ensure!(payloads <= 4, "too many resident checkpoint payloads");
 		let id: String = row.get("id");
-		let bytes:Option<Vec<u8>>=sqlx::query_scalar("SELECT CASE WHEN pg_catalog.octet_length(state_bytes) BETWEEN 2 AND $2 THEN state_bytes END FROM edda_commander.checkpoint WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(&id).bind(i32::try_from(profile.checkpoint.max_bytes)?).fetch_one(&mut *db).await?;
+		let bytes: Option<Vec<u8>> = sqlx::query_scalar(
+			"SELECT CASE WHEN pg_catalog.octet_length(state_bytes) BETWEEN 2 AND $2 THEN \
+			state_bytes END FROM edda_commander.checkpoint \
+			WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid",
+		)
+		.bind(&id)
+		.bind(i32::try_from(profile.checkpoint.max_bytes)?)
+		.fetch_one(&mut *db)
+		.await?;
 		let checkpoint = Checkpoint::decode(
 			&bytes.context("resident checkpoint exceeds finite byte limit")?,
 			&state_hash,

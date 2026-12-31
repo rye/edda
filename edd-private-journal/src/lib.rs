@@ -417,8 +417,13 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	sqlx::query("SELECT pg_advisory_xact_lock(734781942)")
 		.execute(&mut *tx)
 		.await?;
-	sqlx::raw_sql("CREATE SCHEMA IF NOT EXISTS edda_private; REVOKE ALL ON SCHEMA edda_private FROM PUBLIC; CREATE TABLE IF NOT EXISTS edda_private.schema_migration(version integer PRIMARY KEY,sha256 text NOT NULL);")
-        .execute(&mut *tx).await?;
+	sqlx::raw_sql(
+		"CREATE SCHEMA IF NOT EXISTS edda_private; REVOKE ALL ON SCHEMA edda_private \
+		FROM PUBLIC; CREATE TABLE IF NOT EXISTS edda_private.schema_migration(version \
+		integer PRIMARY KEY,sha256 text NOT NULL);",
+	)
+	.execute(&mut *tx)
+	.await?;
 	let sha256 = format!("{:x}", Sha256::digest(MIGRATION.as_bytes()));
 	let existing: Option<String> =
 		sqlx::query_scalar("SELECT sha256 FROM edda_private.schema_migration WHERE version=1")
@@ -521,10 +526,20 @@ async fn verify_prefix(
 	let mut verified = 0;
 	while after < through {
 		// At most 16 MiB raw source per verification query even for maximum-size lines.
-		let rows = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {ROW_COLUMNS} FROM edda_private.journal_event WHERE collector_id=$1 AND stream_id=$2 AND source_sequence>($3::text)::numeric AND source_sequence<=($4::text)::numeric ORDER BY source_sequence LIMIT $5")))
-            .bind(&archive.enrollment.collector_id).bind(&archive.enrollment.stream_id)
-            .bind(after.to_string()).bind(through.to_string()).bind(i64::try_from(batch_size.min(16))?)
-            .fetch_all(&mut *db).await?;
+		let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+			"SELECT {ROW_COLUMNS} FROM edda_private.journal_event \
+			WHERE collector_id=$1 AND stream_id=$2 \
+			AND source_sequence>($3::text)::numeric \
+			AND source_sequence<=($4::text)::numeric \
+			ORDER BY source_sequence LIMIT $5"
+		)))
+		.bind(&archive.enrollment.collector_id)
+		.bind(&archive.enrollment.stream_id)
+		.bind(after.to_string())
+		.bind(through.to_string())
+		.bind(i64::try_from(batch_size.min(16))?)
+		.fetch_all(&mut *db)
+		.await?;
 		ensure!(
 			!rows.is_empty(),
 			"SQL cursor exceeds its stored contiguous facts"
@@ -596,25 +611,48 @@ pub async fn verify_archive_mirror(db: &mut PgConnection, archive: &ArchiveIndex
 		sha.as_deref() == Some(format!("{:x}", Sha256::digest(MIGRATION.as_bytes())).as_str()),
 		"private mirror migration does not match backup reader"
 	);
-	let other:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_private.journal_stream WHERE (collector_id,stream_id)<>($1,$2))")
-        .bind(&archive.enrollment.collector_id).bind(&archive.enrollment.stream_id).fetch_one(&mut *db).await?;
+	let other: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM edda_private.journal_stream WHERE (collector_id,\
+		stream_id)<>($1,$2))",
+	)
+	.bind(&archive.enrollment.collector_id)
+	.bind(&archive.enrollment.stream_id)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		!other,
 		"single-archive backup cannot cover another private stream"
 	);
-	let cursor:Option<String>=sqlx::query_scalar("SELECT projected_through::text FROM edda_private.journal_stream WHERE collector_id=$1 AND stream_id=$2")
-        .bind(&archive.enrollment.collector_id).bind(&archive.enrollment.stream_id).fetch_optional(&mut *db).await?;
+	let cursor: Option<String> = sqlx::query_scalar(
+		"SELECT projected_through::text \
+		FROM edda_private.journal_stream WHERE collector_id=$1 \
+		AND stream_id=$2",
+	)
+	.bind(&archive.enrollment.collector_id)
+	.bind(&archive.enrollment.stream_id)
+	.fetch_optional(&mut *db)
+	.await?;
 	let through: u64 = cursor.as_deref().unwrap_or("0").parse()?;
-	let outside:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_private.journal_event WHERE source_sequence>($1::text)::numeric)")
-        .bind(through.to_string()).fetch_one(&mut *db).await?;
+	let outside: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM edda_private.journal_event WHERE \
+		source_sequence>($1::text)::numeric)",
+	)
+	.bind(through.to_string())
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		!outside,
 		"private mirror facts exceed their contiguous checkpoint"
 	);
 	let verified = verify_prefix(db, archive, 0, through, 16).await?;
-	Ok(
-		json!({"present":true,"projected_through":through.to_string(),"verified_records":verified,"source_records":archive.source_records(),"raw_authority":"filesystem_archive","schema_sha256":sha}),
-	)
+	Ok(json!({
+		"present":true,
+		"projected_through":through.to_string(),
+		"verified_records":verified,
+		"source_records":archive.source_records(),
+		"raw_authority":"filesystem_archive",
+		"schema_sha256":sha
+	}))
 }
 
 /// Copies the records of `archive` that the mirror lacks, in order, until none is left or
@@ -663,11 +701,24 @@ pub async fn project_once(
 			.bind(&lock_key)
 			.execute(&mut *tx)
 			.await?;
-		sqlx::query("INSERT INTO edda_private.journal_stream(collector_id,stream_id) VALUES($1,$2) ON CONFLICT DO NOTHING")
-            .bind(&report.collector_id).bind(&report.stream_id).execute(&mut *tx).await
-            .context("open private stream; run the explicit projector migrate command first")?;
-		let cursor: String = sqlx::query_scalar("SELECT projected_through::text FROM edda_private.journal_stream WHERE collector_id=$1 AND stream_id=$2 FOR UPDATE")
-            .bind(&report.collector_id).bind(&report.stream_id).fetch_one(&mut *tx).await?;
+		sqlx::query(
+			"INSERT INTO edda_private.journal_stream(collector_id,stream_id) \
+			VALUES($1,$2) ON CONFLICT DO NOTHING",
+		)
+		.bind(&report.collector_id)
+		.bind(&report.stream_id)
+		.execute(&mut *tx)
+		.await
+		.context("open private stream; run the explicit projector migrate command first")?;
+		let cursor: String = sqlx::query_scalar(
+			"SELECT projected_through::text \
+			FROM edda_private.journal_stream WHERE collector_id=$1 \
+			AND stream_id=$2 FOR UPDATE",
+		)
+		.bind(&report.collector_id)
+		.bind(&report.stream_id)
+		.fetch_one(&mut *tx)
+		.await?;
 		let cursor: u64 = cursor.parse()?;
 		ensure!(
 			cursor >= verified_through,
@@ -691,27 +742,62 @@ pub async fn project_once(
 		for stored in records {
 			let record = &stored.record;
 			let facts = Facts::from_record(&stored);
-			let result = sqlx::query("INSERT INTO edda_private.journal_event(collector_id,stream_id,source_sequence,event_id,file_id,byte_offset,received_at_unix,archive_record_sha256,raw_bytes,raw_line,payload,parse_status,event_kind,observed_at) VALUES($1,$2,($3::text)::numeric,$4,$5,($6::text)::numeric,($7::text)::numeric,$8,$9,$10,($11::text)::json,$12,$13,$14) ON CONFLICT DO NOTHING")
-                .bind(&report.collector_id).bind(&report.stream_id).bind(record.sequence.to_string())
-                .bind(&record.event_id).bind(&record.file_id).bind(record.byte_offset.to_string())
-                .bind(stored.received_at_unix.to_string()).bind(digest(&stored)?)
-                .bind(record.raw_line.as_bytes()).bind(&facts.raw_line).bind(&facts.payload)
-                .bind(facts.parse_status).bind(&facts.event_kind).bind(&facts.observed_at)
-                .execute(&mut *tx).await?;
+			let result = sqlx::query(
+				"INSERT INTO edda_private.journal_event(collector_id,stream_id,\
+				source_sequence,event_id,file_id,byte_offset,received_at_unix,\
+				archive_record_sha256,raw_bytes,raw_line,payload,parse_status,event_kind,\
+				observed_at) \
+				VALUES($1,$2,($3::text)::numeric,$4,$5,($6::text)::numeric,\
+				($7::text)::numeric,$8,$9,$10,($11::text)::json,$12,$13,$14) \
+				ON CONFLICT DO NOTHING",
+			)
+			.bind(&report.collector_id)
+			.bind(&report.stream_id)
+			.bind(record.sequence.to_string())
+			.bind(&record.event_id)
+			.bind(&record.file_id)
+			.bind(record.byte_offset.to_string())
+			.bind(stored.received_at_unix.to_string())
+			.bind(digest(&stored)?)
+			.bind(record.raw_line.as_bytes())
+			.bind(&facts.raw_line)
+			.bind(&facts.payload)
+			.bind(facts.parse_status)
+			.bind(&facts.event_kind)
+			.bind(&facts.observed_at)
+			.execute(&mut *tx)
+			.await?;
 			if result.rows_affected() == 1 {
 				inserted += 1;
 			} else {
-				let existing = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {ROW_COLUMNS} FROM edda_private.journal_event WHERE collector_id=$1 AND stream_id=$2 AND source_sequence=($3::text)::numeric")))
-                    .bind(&report.collector_id).bind(&report.stream_id).bind(record.sequence.to_string())
-                    .fetch_optional(&mut *tx).await?.context("event identity is already assigned to a different SQL sequence")?;
+				let existing = sqlx::query(sqlx::AssertSqlSafe(format!(
+					"SELECT {ROW_COLUMNS} FROM edda_private.journal_event \
+					WHERE collector_id=$1 AND stream_id=$2 \
+					AND source_sequence=($3::text)::numeric"
+				)))
+				.bind(&report.collector_id)
+				.bind(&report.stream_id)
+				.bind(record.sequence.to_string())
+				.fetch_optional(&mut *tx)
+				.await?
+				.context("event identity is already assigned to a different SQL sequence")?;
 				verify_row(&existing, archive)?;
 				duplicates += 1;
 			}
 			last = record.sequence;
 		}
-		let updated = sqlx::query("UPDATE edda_private.journal_stream SET projected_through=($3::text)::numeric,updated_at=now() WHERE collector_id=$1 AND stream_id=$2 AND projected_through=($4::text)::numeric")
-            .bind(&report.collector_id).bind(&report.stream_id).bind(last.to_string()).bind(cursor.to_string())
-            .execute(&mut *tx).await?;
+		let updated = sqlx::query(
+			"UPDATE edda_private.journal_stream \
+			SET projected_through=($3::text)::numeric,updated_at=now() \
+			WHERE collector_id=$1 AND stream_id=$2 \
+			AND projected_through=($4::text)::numeric",
+		)
+		.bind(&report.collector_id)
+		.bind(&report.stream_id)
+		.bind(last.to_string())
+		.bind(cursor.to_string())
+		.execute(&mut *tx)
+		.await?;
 		ensure!(
 			updated.rows_affected() == 1,
 			"private cursor changed concurrently"
@@ -739,10 +825,18 @@ pub async fn status(db: &mut PgConnection, collector_id: &str, stream_id: &str) 
 		identifier(collector_id, 128) && identifier(stream_id, 128),
 		"invalid private stream identity"
 	);
-	let cursor: Option<String> = sqlx::query_scalar("SELECT projected_through::text FROM edda_private.journal_stream WHERE collector_id=$1 AND stream_id=$2")
-        .bind(collector_id).bind(stream_id).fetch_optional(&mut *db).await?;
+	let cursor: Option<String> = sqlx::query_scalar(
+		"SELECT projected_through::text \
+		FROM edda_private.journal_stream WHERE collector_id=$1 \
+		AND stream_id=$2",
+	)
+	.bind(collector_id)
+	.bind(stream_id)
+	.fetch_optional(&mut *db)
+	.await?;
 	let stored: i64 = sqlx::query_scalar(
-		"SELECT count(*) FROM edda_private.journal_event WHERE collector_id=$1 AND stream_id=$2",
+		"SELECT count(*) FROM edda_private.journal_event \
+		WHERE collector_id=$1 AND stream_id=$2",
 	)
 	.bind(collector_id)
 	.bind(stream_id)

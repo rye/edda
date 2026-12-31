@@ -75,7 +75,10 @@ async fn an_account_moves_to_a_new_domain_with_its_passkey() -> Result<()> {
 		.await?;
 	assert!(refused.is(StatusCode::GONE, "link_invalid"));
 	let lifetime: Vec<i32> = fixture
-		.column("SELECT extract(epoch FROM expires_at - created_at)::integer FROM edd_account.link")
+		.column(
+			"SELECT extract(epoch FROM expires_at - created_at)::integer \
+			FROM edd_account.link",
+		)
 		.await?;
 	assert_eq!(lifetime, [60]);
 	fixture

@@ -315,7 +315,8 @@ pub(crate) async fn build_indexes(
 			.execute(&mut *tx)
 			.await?;
 		let is_new = sqlx::query(
-			"INSERT INTO galaxy.progress (task, step) VALUES ('indexes', $1) ON CONFLICT DO NOTHING",
+			"INSERT INTO galaxy.progress (task, step) \
+			VALUES ('indexes', $1) ON CONFLICT DO NOTHING",
 		)
 		.bind(step)
 		.execute(&mut *tx)
@@ -577,7 +578,8 @@ async fn grant_reader(db: &mut PgConnection) -> Result<()> {
 		return Ok(());
 	}
 	let reader: Option<String> = sqlx::query_scalar(
-		"SELECT quote_ident(roles->>'public_reader') FROM edda_runtime.role_binding WHERE singleton",
+		"SELECT quote_ident(roles->>'public_reader') \
+		FROM edda_runtime.role_binding WHERE singleton",
 	)
 	.fetch_optional(&mut *db)
 	.await?

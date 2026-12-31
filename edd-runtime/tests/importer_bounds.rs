@@ -25,7 +25,14 @@ struct Boundary {
 	_resources: resources::ResourceFixture,
 }
 fn system(address: u64) -> Value {
-	json!({"system_address":address.to_string(),"name":format!("Public {address}"),"position_ly":{"x":address,"y":0,"z":0},"observed_at":"2026-01-01T00:00:00Z","provider":"edsm","bodies":[common::body(1,"Public 1",json!([]),json!({"polonium":0.5}))]})
+	json!({
+		"system_address":address.to_string(),
+		"name":format!("Public {address}"),
+		"position_ly":{"x":address,"y":0,"z":0},
+		"observed_at":"2026-01-01T00:00:00Z",
+		"provider":"edsm",
+		"bodies":[common::body(1,"Public 1",json!([]),json!({"polonium":0.5}))]
+	})
 }
 fn request(addresses: &[u64]) -> Request {
 	Request {
@@ -76,8 +83,22 @@ impl Boundary {
 	async fn source_fill(&mut self, count: i32, byte_cap: bool) -> Result<()> {
 		// Only this disposable operator fixture bypasses runtime validation.
 		// Filler sources have no access rows/scopes and cannot be leased.
-		sqlx::query("INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('bounds-source:'||n::text,'UTF8')),'hex'),s.provider,s.manifest_sha256,s.output_sha256,s.upstream_sha256,s.normalizer_revision,s.manifest,CASE WHEN $3 THEN CASE WHEN n<64 THEN 67108864 ELSE 67108864-s.bytes END ELSE 1 END,s.systems,s.bodies FROM edda_ingestion.source_reference s CROSS JOIN pg_catalog.generate_series(1,$2) n WHERE s.id=$1")
-            .bind(self.source.id()).bind(count).bind(byte_cap).execute(&mut self.admin).await?;
+		sqlx::query(
+			"INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,\
+			output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) \
+			SELECT \
+			pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('bounds-source:'||n::text,\
+			'UTF8')),'hex'),s.provider,s.manifest_sha256,s.output_sha256,s.upstream_sha256,\
+			s.normalizer_revision,s.manifest,CASE WHEN $3 THEN CASE WHEN n<64 THEN 67108864 \
+			ELSE 67108864-s.bytes END ELSE 1 END,s.systems,s.bodies \
+			FROM edda_ingestion.source_reference s \
+			CROSS JOIN pg_catalog.generate_series(1,$2) n WHERE s.id=$1",
+		)
+		.bind(self.source.id())
+		.bind(count)
+		.bind(byte_cap)
+		.execute(&mut self.admin)
+		.await?;
 		Ok(())
 	}
 	async fn clear_source_fill(&mut self) -> Result<()> {
@@ -114,16 +135,41 @@ async fn direct_source_insert(
 	let manifest_hash = format!("{:x}", Sha256::digest(&raw));
 	let bytes = i64::try_from(std::fs::metadata(extract.0.join("systems.jsonl"))?.len())?;
 	let mut tx = db.begin().await?;
-	let error=sqlx::query("INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) VALUES($1,$2,$3,$4,$5,2,$6,$7,ARRAY[42,43,44]::numeric[],3)")
-        .bind(source.id()).bind(manifest["source"].as_str().unwrap()).bind(manifest_hash).bind(manifest["output_sha256"].as_str().unwrap()).bind(manifest["source_sha256"].as_str().unwrap()).bind(&manifest).bind(bytes).execute(&mut *tx).await.err();
+	let error = sqlx::query(
+		"INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,\
+		output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) \
+		VALUES($1,$2,$3,$4,$5,2,$6,$7,ARRAY[42,43,44]::numeric[],3)",
+	)
+	.bind(source.id())
+	.bind(manifest["source"].as_str().unwrap())
+	.bind(manifest_hash)
+	.bind(manifest["output_sha256"].as_str().unwrap())
+	.bind(manifest["source_sha256"].as_str().unwrap())
+	.bind(&manifest)
+	.bind(bytes)
+	.execute(&mut *tx)
+	.await
+	.err();
 	tx.rollback().await?;
 	Ok(error.map(|e| e.to_string()))
 }
 
 async fn direct_work_insert(db: &mut PgConnection, template: &str) -> Result<Option<String>> {
 	let mut tx = db.begin().await?;
-	let error=sqlx::query("INSERT INTO edda_ingestion.work(id,request_key,systems,tier,priority,reasons,policy_version,required_generation,required_revision,state,max_attempts,retry_deadline,max_bytes,max_bodies) SELECT $2,edda_ingestion.work_key(ARRAY['43'],w.tier),ARRAY[43]::numeric[],w.tier,w.priority,w.reasons,w.policy_version,w.required_generation,w.required_revision,'queued',w.max_attempts,w.retry_deadline,w.max_bytes,w.max_bodies FROM edda_ingestion.work w WHERE w.id=$1")
-        .bind(template).bind(uuid::Uuid::new_v4().to_string()).execute(&mut *tx).await.err();
+	let error = sqlx::query(
+		"INSERT INTO edda_ingestion.work(id,request_key,systems,tier,priority,reasons,\
+		policy_version,required_generation,required_revision,state,max_attempts,\
+		retry_deadline,max_bytes,max_bodies) \
+		SELECT $2,edda_ingestion.work_key(ARRAY['43'],w.tier),ARRAY[43]::numeric[],\
+		w.tier,w.priority,w.reasons,w.policy_version,w.required_generation,\
+		w.required_revision,'queued',w.max_attempts,w.retry_deadline,w.max_bytes,\
+		w.max_bodies FROM edda_ingestion.work w WHERE w.id=$1",
+	)
+	.bind(template)
+	.bind(uuid::Uuid::new_v4().to_string())
+	.execute(&mut *tx)
+	.await
+	.err();
 	tx.rollback().await?;
 	Ok(error.map(|e| e.to_string()))
 }
@@ -244,7 +290,22 @@ async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -
 	);
 	// Every filler satisfies table constraints but is deliberately operator-only
 	// metadata. Runtime is tested against its own valid new request afterward.
-	sqlx::query("INSERT INTO edda_ingestion.work(id,request_key,systems,tier,priority,reasons,policy_version,required_generation,required_revision,state,max_attempts,retry_deadline,max_bytes,max_bodies) SELECT 'bounds-work-'||n::text,pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('bounds-work:'||n::text,'UTF8')),'hex'),ARRAY[(1000+n)::numeric],w.tier,w.priority,w.reasons,w.policy_version,w.required_generation,w.required_revision,'queued',w.max_attempts,w.retry_deadline,w.max_bytes,w.max_bodies FROM edda_ingestion.work w CROSS JOIN pg_catalog.generate_series(1,8191) n WHERE w.id=$1").bind(&first_id).execute(&mut boundary.admin).await?;
+	sqlx::query(
+		"INSERT INTO edda_ingestion.work(id,request_key,systems,tier,priority,reasons,\
+		policy_version,required_generation,required_revision,state,max_attempts,\
+		retry_deadline,max_bytes,max_bodies) \
+		SELECT 'bounds-work-'||n::text,\
+		pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('bounds-work:'||n::text,\
+		'UTF8')),'hex'),ARRAY[(1000+n)::numeric],w.tier,w.priority,w.reasons,\
+		w.policy_version,w.required_generation,w.required_revision,'queued',\
+		w.max_attempts,w.retry_deadline,w.max_bytes,w.max_bodies \
+		FROM edda_ingestion.work w \
+		CROSS JOIN pg_catalog.generate_series(1,8191) n \
+		WHERE w.id=$1",
+	)
+	.bind(&first_id)
+	.execute(&mut boundary.admin)
+	.await?;
 	let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_ingestion.work")
 		.fetch_one(&mut boundary.admin)
 		.await?;
@@ -295,7 +356,17 @@ async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -
 		"third active lease exceeded concurrency"
 	);
 	let mut tx = boundary.importer.begin().await?;
-	let error=sqlx::query("UPDATE edda_ingestion.work SET state='leased',fence=fence+1,attempts=attempts+1,source_id=$2,worker_id='bounds-worker-c',lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$1").bind(third_id).bind(boundary.source.id()).execute(&mut *tx).await.err();
+	let error = sqlx::query(
+		"UPDATE edda_ingestion.work \
+		SET state='leased',fence=fence+1,attempts=attempts+1,source_id=$2,\
+		worker_id='bounds-worker-c',lease_until=clock_timestamp()+interval '120 seconds' \
+		WHERE id=$1",
+	)
+	.bind(third_id)
+	.bind(boundary.source.id())
+	.execute(&mut *tx)
+	.await
+	.err();
 	tx.rollback().await?;
 	ensure!(
 		error
@@ -304,14 +375,18 @@ async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -
 			.contains("lease exceeds bounded capacity or source capability")
 	);
 	for statement in [
-		"UPDATE edda_ingestion.work SET lease_until=clock_timestamp()+interval '301 seconds' WHERE id=$1",
+		"UPDATE edda_ingestion.work \
+		SET lease_until=clock_timestamp()+interval '301 seconds' \
+		WHERE id=$1",
 		"UPDATE edda_ingestion.work SET worker_id='another-worker' WHERE id=$1",
 		"UPDATE edda_ingestion.work SET fence=fence+1 WHERE id=$1",
 		"UPDATE edda_ingestion.work SET attempts=0 WHERE id=$1",
 		"UPDATE edda_ingestion.work SET max_attempts=5 WHERE id=$1",
 		"UPDATE edda_ingestion.work SET max_bytes=max_bytes+1 WHERE id=$1",
 		"UPDATE edda_ingestion.work SET systems=ARRAY[999]::numeric[] WHERE id=$1",
-		"UPDATE edda_ingestion.work SET state='complete',receipt='{}'::jsonb,worker_id=NULL,lease_until=NULL WHERE id=$1",
+		"UPDATE edda_ingestion.work \
+		SET state='complete',receipt='{}'::jsonb,worker_id=NULL,lease_until=NULL \
+		WHERE id=$1",
 	] {
 		ensure!(
 			!denied(&mut boundary.importer, statement, &a.job_id)
@@ -328,9 +403,22 @@ async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -
 	// A primary-key change is also retirement of the old access identity.
 	// Give the FK a real target with no access row, so only the immutable-key
 	// guard can reject this operation (not a missing-FK or duplicate-PK error).
-	let other_source:String=sqlx::query_scalar("INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('bounds-access-rekey','UTF8')),'hex'),provider,manifest_sha256,output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies FROM edda_ingestion.source_reference WHERE id=$1 RETURNING id").bind(boundary.source.id()).fetch_one(&mut boundary.admin).await?;
+	let other_source: String = sqlx::query_scalar(
+		"INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,\
+		output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) \
+		SELECT \
+		pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('bounds-access-rekey',\
+		'UTF8')),'hex'),provider,manifest_sha256,output_sha256,upstream_sha256,\
+		normalizer_revision,manifest,bytes,systems,bodies \
+		FROM edda_ingestion.source_reference WHERE id=$1 \
+		RETURNING id",
+	)
+	.bind(boundary.source.id())
+	.fetch_one(&mut boundary.admin)
+	.await?;
 	sqlx::query(
-		"UPDATE edda_ingestion.source_access SET checked_at=clock_timestamp() WHERE source_id=$1",
+		"UPDATE edda_ingestion.source_access \
+		SET checked_at=clock_timestamp() WHERE source_id=$1",
 	)
 	.bind(boundary.source.id())
 	.execute(&mut boundary.importer)
@@ -366,7 +454,17 @@ async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -
 	// Prove the finite lease-duration check separately from concurrency/frozen
 	// lease checks on a new transition, with all other requirements unchanged.
 	let mut tx = boundary.importer.begin().await?;
-	let error=sqlx::query("UPDATE edda_ingestion.work SET state='leased',fence=fence+1,attempts=attempts+1,source_id=$2,worker_id='bounds-worker-c',lease_until=clock_timestamp()+interval '301 seconds' WHERE id=$1").bind(third_id).bind(boundary.source.id()).execute(&mut *tx).await.err();
+	let error = sqlx::query(
+		"UPDATE edda_ingestion.work \
+		SET state='leased',fence=fence+1,attempts=attempts+1,source_id=$2,\
+		worker_id='bounds-worker-c',lease_until=clock_timestamp()+interval '301 seconds' \
+		WHERE id=$1",
+	)
+	.bind(third_id)
+	.bind(boundary.source.id())
+	.execute(&mut *tx)
+	.await
+	.err();
 	tx.rollback().await?;
 	ensure!(
 		error
@@ -394,9 +492,25 @@ async fn attempt_history_capacity_and_fabricated_checkpoints_are_closed() -> Res
 	let lease = edd_ingestion::claim(&mut boundary.importer, "bounds-worker", 120)
 		.await?
 		.context("positive lease missing")?;
-	let complete=denied(&mut boundary.importer,"UPDATE edda_ingestion.attempt SET state='complete',checkpoint='{}'::jsonb,finished_at=clock_timestamp() WHERE job_id=$1",&lease.job_id).await?;
+	let complete = denied(
+		&mut boundary.importer,
+		"UPDATE edda_ingestion.attempt \
+		SET state='complete',checkpoint='{}'::jsonb,finished_at=clock_timestamp() \
+		WHERE job_id=$1",
+		&lease.job_id,
+	)
+	.await?;
 	ensure!(complete.contains("attempt checkpoint requires matching catalog publication"));
-	sqlx::query("INSERT INTO edda_ingestion.attempt(job_id,fence,source_id,worker_id,state,finished_at,error_code) SELECT $1,n,$2,'historical-worker','failed',clock_timestamp(),'synthetic_history' FROM pg_catalog.generate_series(2,128) n").bind(&lease.job_id).bind(boundary.source.id()).execute(&mut boundary.admin).await?;
+	sqlx::query(
+		"INSERT INTO edda_ingestion.attempt(job_id,fence,source_id,worker_id,state,\
+		finished_at,error_code) \
+		SELECT $1,n,$2,'historical-worker','failed',clock_timestamp(),\
+		'synthetic_history' FROM pg_catalog.generate_series(2,128) n",
+	)
+	.bind(&lease.job_id)
+	.bind(boundary.source.id())
+	.execute(&mut boundary.admin)
+	.await?;
 	let history: i64 =
 		sqlx::query_scalar("SELECT count(*) FROM edda_ingestion.attempt WHERE job_id=$1")
 			.bind(&lease.job_id)
@@ -413,7 +527,15 @@ async fn attempt_history_capacity_and_fabricated_checkpoints_are_closed() -> Res
 		.execute(&mut boundary.admin)
 		.await?;
 	let mut tx = boundary.importer.begin().await?;
-	let error=sqlx::query("INSERT INTO edda_ingestion.attempt(job_id,fence,source_id,worker_id,state) VALUES($1,129,$2,'bounds-worker','running')").bind(&lease.job_id).bind(boundary.source.id()).execute(&mut *tx).await.err();
+	let error = sqlx::query(
+		"INSERT INTO edda_ingestion.attempt(job_id,fence,source_id,worker_id,state) \
+		VALUES($1,129,$2,'bounds-worker','running')",
+	)
+	.bind(&lease.job_id)
+	.bind(boundary.source.id())
+	.execute(&mut *tx)
+	.await
+	.err();
 	tx.rollback().await?;
 	let error = error.context("runtime exceeded attempt history capacity")?;
 	ensure!(

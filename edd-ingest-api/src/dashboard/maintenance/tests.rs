@@ -190,7 +190,8 @@ async fn storage_is_reported_and_maintained() -> anyhow::Result<()> {
 		}
 	}
 	let counts: (i64, i64) = sqlx::query_as(
-		"SELECT vacuum_count, analyze_count FROM pg_stat_user_tables WHERE relid='galaxy.system'::regclass",
+		"SELECT vacuum_count, analyze_count FROM pg_stat_user_tables \
+		WHERE relid='galaxy.system'::regclass",
 	)
 	.fetch_one(&mut db)
 	.await?;
@@ -483,7 +484,8 @@ async fn every_dump_is_requested_and_reported_by_itself() -> anyhow::Result<()> 
 			.await?;
 		run_sql(
 			&mut db,
-			"UPDATE edda_galaxy.maintenance_lease SET expires_at=now()-interval '1 second'",
+			"UPDATE edda_galaxy.maintenance_lease \
+			SET expires_at=now()-interval '1 second'",
 		)
 		.await?;
 		let feed = database.feed(Feed::Progress).await?;
@@ -573,7 +575,8 @@ async fn map_tiles_are_requested_once_and_only_with_the_grant() -> anyhow::Resul
 	run_sql(&mut db, WORKER).await?;
 	run_sql(
 		&mut db,
-		"UPDATE edda_galaxy.tile_job SET status = jsonb_build_object('holder', gen_random_uuid())",
+		"UPDATE edda_galaxy.tile_job \
+		SET status = jsonb_build_object('holder', gen_random_uuid())",
 	)
 	.await?;
 	assert_eq!(database.ask_for_tiles(BUILD).await?, Unavailable);

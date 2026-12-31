@@ -52,7 +52,9 @@ fn bounded_wait(guard: &AcquisitionReservation) -> Result<()> {
 }
 async fn renewed(db: &mut PgConnection, id: Uuid) -> Result<()> {
 	let fence: i64 = sqlx::query_scalar(
-		"SELECT renewal_fence FROM edda_ingestion.resource_reservation WHERE id=$1::text::uuid",
+		"SELECT renewal_fence \
+		FROM edda_ingestion.resource_reservation \
+		WHERE id=$1::text::uuid",
 	)
 	.bind(id.to_string())
 	.fetch_one(db)
@@ -159,7 +161,8 @@ async fn renewable_async_cancellation_keeps_commitment_and_stops_producer() -> R
 	.await?;
 	let mut db = f.database.connect().await?;
 	let retained: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT 1 FROM edda_ingestion.resource_reservation WHERE id=$1::text::uuid)",
+		"SELECT EXISTS(SELECT 1 FROM edda_ingestion.resource_reservation WHERE \
+		id=$1::text::uuid)",
 	)
 	.bind(id.to_string())
 	.fetch_one(&mut db)

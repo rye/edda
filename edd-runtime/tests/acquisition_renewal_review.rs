@@ -62,10 +62,24 @@ impl Fixture {
 		.await
 	}
 	async fn state(&mut self) -> Result<Value> {
-		Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('reservations',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r) ORDER BY id) FROM edda_ingestion.resource_reservation r),'observation',(SELECT pg_catalog.to_jsonb(o) FROM edda_ingestion.resource_observation o))").fetch_one(&mut self.db).await?)
+		Ok(sqlx::query_scalar(
+			"SELECT pg_catalog.jsonb_build_object('reservations',(SELECT \
+			pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r) ORDER BY id) FROM \
+			edda_ingestion.resource_reservation r),'observation',(SELECT \
+			pg_catalog.to_jsonb(o) FROM edda_ingestion.resource_observation o))",
+		)
+		.fetch_one(&mut self.db)
+		.await?)
 	}
 	async fn row(&mut self, id: uuid::Uuid) -> Result<Value> {
-		Ok(sqlx::query_scalar("SELECT pg_catalog.to_jsonb(r) FROM edda_ingestion.resource_reservation r WHERE id=$1::pg_catalog.text::pg_catalog.uuid").bind(id.to_string()).fetch_one(&mut self.db).await?)
+		Ok(sqlx::query_scalar(
+			"SELECT pg_catalog.to_jsonb(r) \
+			FROM edda_ingestion.resource_reservation r \
+			WHERE id=$1::pg_catalog.text::pg_catalog.uuid",
+		)
+		.bind(id.to_string())
+		.fetch_one(&mut self.db)
+		.await?)
 	}
 	async fn release(&mut self, id: uuid::Uuid) -> Result<()> {
 		release_resources(&mut self.db, id).await?;
@@ -144,11 +158,22 @@ async fn blocked_idle_probe_times_out_before_observation_or_reservation_mutation
 	Ok(())
 }
 #[tokio::test]
-#[ignore = "explicit isolated direct SQL renewal requires both operator identities even through a definer"]
+#[ignore = "explicit isolated direct SQL renewal requires both operator identities even \
+	through a definer"]
 async fn sql_ports_refuse_downscoped_current_and_untrusted_session_before_mutation() -> Result<()> {
 	let mut f = Fixture::new().await?;
 	let guard = f.guard(5, 20).await?;
-	let owner_ok:bool=sqlx::query_scalar("SELECT pg_catalog.bool_and(pg_catalog.pg_get_userbyid(p.proowner)=$1 AND NOT p.prosecdef AND NOT pg_catalog.has_function_privilege('public',p.oid,'EXECUTE')) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_ingestion' AND p.proname IN ('reserve_renewable_resources','renew_resources')").bind(&f.roles.ingestion_owner).fetch_one(&mut f.db).await?;
+	let owner_ok: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.bool_and(pg_catalog.pg_get_userbyid(p.proowner)=$1 AND NOT \
+		p.prosecdef AND NOT pg_catalog.has_function_privilege('public',p.oid,'EXECUTE')) \
+		FROM pg_catalog.pg_proc p \
+		JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+		WHERE n.nspname='edda_ingestion' \
+		AND p.proname IN ('reserve_renewable_resources','renew_resources')",
+	)
+	.bind(&f.roles.ingestion_owner)
+	.fetch_one(&mut f.db)
+	.await?;
 	ensure!(owner_ok, "renewal ports lack closed invoker ownership");
 	let before = f.state().await?;
 	sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -174,7 +199,18 @@ async fn sql_ports_refuse_downscoped_current_and_untrusted_session_before_mutati
 	);
 	ensure!(f.state().await? == before);
 	let login = format!("{}_renew_review", f.database.name());
-	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;CREATE SCHEMA renewal_review;CREATE FUNCTION renewal_review.reserve() RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT (edda_ingestion.reserve_renewable_resources(1,5,20,1)->>'allowed')::boolean $$;REVOKE ALL ON FUNCTION renewal_review.reserve() FROM PUBLIC;GRANT USAGE ON SCHEMA renewal_review TO {login};GRANT EXECUTE ON FUNCTION renewal_review.reserve() TO {login}"))).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+		NOBYPASSRLS;CREATE SCHEMA renewal_review;CREATE FUNCTION \
+		renewal_review.reserve() RETURNS boolean LANGUAGE sql SECURITY DEFINER \
+		SET search_path=pg_catalog,pg_temp AS $$ \
+		SELECT (edda_ingestion.reserve_renewable_resources(1,5,20,\
+		1)->>'allowed')::boolean $$;REVOKE ALL ON FUNCTION renewal_review.reserve() \
+		FROM PUBLIC;GRANT USAGE ON SCHEMA renewal_review TO {login};GRANT EXECUTE ON \
+		FUNCTION renewal_review.reserve() TO {login}"
+	)))
+	.execute(&mut f.db)
+	.await?;
 	let mut service = PgConnection::connect_with(&f.database.options().username(&login)).await?;
 	ensure!(
 		sqlx::query("SELECT renewal_review.reserve()")
@@ -246,7 +282,8 @@ async fn actual_bytes_and_frozen_host_policy_refuse_renewal_and_remain_terminal(
 	ensure!(renew_acquisition(&mut f.db, &guard).await.is_err() && guard.check_live().is_err());
 	ensure!(f.row(guard.id()).await? == before);
 	let measured: i64 = sqlx::query_scalar(
-		"SELECT source_used_bytes FROM edda_ingestion.resource_observation WHERE singleton",
+		"SELECT source_used_bytes \
+		FROM edda_ingestion.resource_observation WHERE singleton",
 	)
 	.fetch_one(&mut f.db)
 	.await?;
@@ -266,7 +303,8 @@ async fn actual_bytes_and_frozen_host_policy_refuse_renewal_and_remain_terminal(
 	let guard = f.guard(5, 20).await?;
 	let before = f.row(guard.id()).await?;
 	sqlx::query(
-		"UPDATE edda_ingestion.resource_policy SET pg_system_identifier='1' WHERE singleton",
+		"UPDATE edda_ingestion.resource_policy \
+		SET pg_system_identifier='1' WHERE singleton",
 	)
 	.execute(&mut f.db)
 	.await?;
@@ -365,43 +403,105 @@ async fn backup_never_treats_cancelled_or_expired_renewed_tokens_as_free_capacit
 }
 
 #[tokio::test]
-#[ignore = "explicit isolated delayed COMMIT acknowledgement cannot revive expired cloned local guards"]
+#[ignore = "explicit isolated delayed COMMIT acknowledgement cannot revive expired cloned \
+	local guards"]
 async fn delayed_commit_ack_keeps_successful_sql_extension_but_local_expiry_is_terminal()
 -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(15),async {
-        let mut f=Fixture::new().await?;let guard=Arc::new(f.guard(2,8).await?);let producer=Arc::clone(&guard);let id=guard.id();
-        let half=guard.next_lease_check()?;let old_deadline=half+Duration::from_secs(1);
-        sqlx::raw_sql("CREATE FUNCTION edda_ingestion.owned_delay_renewal_commit() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$ BEGIN PERFORM pg_catalog.pg_advisory_xact_lock(19773129::pg_catalog.int8);RETURN NEW;END $$;REVOKE ALL ON FUNCTION edda_ingestion.owned_delay_renewal_commit() FROM PUBLIC;CREATE CONSTRAINT TRIGGER owned_delay_renewal_commit AFTER UPDATE ON edda_ingestion.resource_reservation DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN(NEW.renewal_fence>OLD.renewal_fence) EXECUTE FUNCTION edda_ingestion.owned_delay_renewal_commit()").execute(&mut f.db).await?;
-        let mut blocker=f.database.connect().await?;
-        sqlx::query("SELECT pg_catalog.pg_advisory_lock(19773129::pg_catalog.int8)").execute(&mut blocker).await?;
-        tokio::time::sleep_until(tokio::time::Instant::from_std(half)).await;
-        let options=f.database.options();let renewed=Arc::clone(&guard);
-        let task=tokio::spawn(async move {
-            let mut db=PgConnection::connect_with(&options).await?;
-            let result=renew_acquisition(&mut db,&renewed).await;
-            db.close().await?;result
-        });
-        let mut waiting=false;
-        for _ in 0..100 {
-            waiting=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks WHERE locktype='advisory' AND classid=0 AND objid=19773129 AND objsubid=1 AND NOT granted)").fetch_one(&mut f.db).await?;
-            if waiting {break;}
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        ensure!(waiting,"fixture never held the renewal COMMIT acknowledgement");
-        tokio::time::sleep_until(tokio::time::Instant::from_std(old_deadline+Duration::from_millis(100))).await;
-        ensure!(producer.check_live().is_err());
-        sqlx::query("SELECT pg_catalog.pg_advisory_unlock(19773129::pg_catalog.int8)").execute(&mut blocker).await?;
-        blocker.close().await?;
-        ensure!(task.await?.is_err(),"late acknowledgement revived local work");
-        ensure!(guard.check_live().is_err()&&producer.check_progress(0,0).is_err());
-        let extended:bool=sqlx::query_scalar("SELECT renewal_fence=1 AND expires_at>clock_timestamp() FROM edda_ingestion.resource_reservation WHERE id=$1::pg_catalog.text::pg_catalog.uuid").bind(id.to_string()).fetch_one(&mut f.db).await?;
-        ensure!(extended,"fixture did not retain a committed still-live SQL extension");
-        let before=f.row(id).await?;observe_resources(&mut f.db).await?;
-        let stale:Value=sqlx::query_scalar("SELECT edda_ingestion.renew_resources($1::pg_catalog.text::pg_catalog.uuid,0,$2)").bind(id.to_string()).bind(guard.policy_revision()).fetch_one(&mut f.db).await?;
-        ensure!(stale["reason"]=="resource_renewal_fence_changed"&&f.row(id).await?==before);
-        let before_retry=f.state().await?;ensure!(renew_acquisition(&mut f.db,&guard).await.is_err()&&f.state().await?==before_retry);
-        f.cluster.assert_storage_bound()?;Ok::<_,anyhow::Error>(())
-    }).await??;
+	tokio::time::timeout(Duration::from_secs(15), async {
+		let mut f = Fixture::new().await?;
+		let guard = Arc::new(f.guard(2, 8).await?);
+		let producer = Arc::clone(&guard);
+		let id = guard.id();
+		let half = guard.next_lease_check()?;
+		let old_deadline = half + Duration::from_secs(1);
+		sqlx::raw_sql(
+			"CREATE FUNCTION edda_ingestion.owned_delay_renewal_commit() RETURNS trigger \
+			LANGUAGE plpgsql \
+			SET search_path=pg_catalog,pg_temp AS $$ BEGIN PERFORM \
+			pg_catalog.pg_advisory_xact_lock(19773129::pg_catalog.int8);RETURN NEW;END \
+			$$;REVOKE ALL ON FUNCTION edda_ingestion.owned_delay_renewal_commit() \
+			FROM PUBLIC;CREATE CONSTRAINT TRIGGER owned_delay_renewal_commit AFTER UPDATE ON \
+			edda_ingestion.resource_reservation DEFERRABLE INITIALLY DEFERRED FOR EACH ROW \
+			WHEN(NEW.renewal_fence>OLD.renewal_fence) EXECUTE FUNCTION \
+			edda_ingestion.owned_delay_renewal_commit()",
+		)
+		.execute(&mut f.db)
+		.await?;
+		let mut blocker = f.database.connect().await?;
+		sqlx::query("SELECT pg_catalog.pg_advisory_lock(19773129::pg_catalog.int8)")
+			.execute(&mut blocker)
+			.await?;
+		tokio::time::sleep_until(tokio::time::Instant::from_std(half)).await;
+		let options = f.database.options();
+		let renewed = Arc::clone(&guard);
+		let task = tokio::spawn(async move {
+			let mut db = PgConnection::connect_with(&options).await?;
+			let result = renew_acquisition(&mut db, &renewed).await;
+			db.close().await?;
+			result
+		});
+		let mut waiting = false;
+		for _ in 0..100 {
+			waiting = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks WHERE locktype='advisory' AND \
+				classid=0 AND objid=19773129 AND objsubid=1 AND NOT granted)",
+			)
+			.fetch_one(&mut f.db)
+			.await?;
+			if waiting {
+				break;
+			}
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+		ensure!(
+			waiting,
+			"fixture never held the renewal COMMIT acknowledgement"
+		);
+		tokio::time::sleep_until(tokio::time::Instant::from_std(
+			old_deadline + Duration::from_millis(100),
+		))
+		.await;
+		ensure!(producer.check_live().is_err());
+		sqlx::query("SELECT pg_catalog.pg_advisory_unlock(19773129::pg_catalog.int8)")
+			.execute(&mut blocker)
+			.await?;
+		blocker.close().await?;
+		ensure!(
+			task.await?.is_err(),
+			"late acknowledgement revived local work"
+		);
+		ensure!(guard.check_live().is_err() && producer.check_progress(0, 0).is_err());
+		let extended: bool = sqlx::query_scalar(
+			"SELECT renewal_fence=1 AND expires_at>clock_timestamp() \
+			FROM edda_ingestion.resource_reservation \
+			WHERE id=$1::pg_catalog.text::pg_catalog.uuid",
+		)
+		.bind(id.to_string())
+		.fetch_one(&mut f.db)
+		.await?;
+		ensure!(
+			extended,
+			"fixture did not retain a committed still-live SQL extension"
+		);
+		let before = f.row(id).await?;
+		observe_resources(&mut f.db).await?;
+		let stale: Value = sqlx::query_scalar(
+			"SELECT edda_ingestion.renew_resources($1::pg_catalog.text::pg_catalog.uuid,\
+			0,$2)",
+		)
+		.bind(id.to_string())
+		.bind(guard.policy_revision())
+		.fetch_one(&mut f.db)
+		.await?;
+		ensure!(stale["reason"] == "resource_renewal_fence_changed" && f.row(id).await? == before);
+		let before_retry = f.state().await?;
+		ensure!(
+			renew_acquisition(&mut f.db, &guard).await.is_err() && f.state().await? == before_retry
+		);
+		f.cluster.assert_storage_bound()?;
+		Ok::<_, anyhow::Error>(())
+	})
+	.await??;
 	Ok(())
 }
 

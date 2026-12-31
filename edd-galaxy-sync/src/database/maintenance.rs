@@ -33,12 +33,17 @@ pub(crate) async fn finish(
 ) -> Result<()> {
 	let mut tx = db.begin().await?;
 	fence.check(&mut tx).await?;
-	sqlx::query("UPDATE edda_galaxy.maintenance_status SET phase = $1, next_poll = $2, last_error = $3, chain_state = $4 WHERE singleton")
-		.bind(if error.is_none() { "idle" } else { "error" })
-		.bind(next_poll)
-		.bind(error)
-		.bind(chain)
-		.execute(&mut *tx).await?;
+	sqlx::query(
+		"UPDATE edda_galaxy.maintenance_status \
+		SET phase = $1, next_poll = $2, last_error = $3, chain_state = $4 \
+		WHERE singleton",
+	)
+	.bind(if error.is_none() { "idle" } else { "error" })
+	.bind(next_poll)
+	.bind(error)
+	.bind(chain)
+	.execute(&mut *tx)
+	.await?;
 	tx.commit().await?;
 	Ok(())
 }
@@ -199,7 +204,8 @@ async fn interrupt_running(db: &mut Connection, keeps_queue: bool) -> Result<()>
 		.await?;
 	} else {
 		sqlx::query(
-			"UPDATE edda_galaxy.spansh_request SET outcome='interrupted' WHERE outcome='running'",
+			"UPDATE edda_galaxy.spansh_request SET outcome='interrupted' \
+			WHERE outcome='running'",
 		)
 		.execute(db)
 		.await?;
@@ -262,7 +268,8 @@ pub(crate) async fn finish_request(
 		.await?;
 	} else {
 		sqlx::query(
-			"UPDATE edda_galaxy.spansh_request SET outcome=$2 WHERE tier=$1 AND outcome='running'",
+			"UPDATE edda_galaxy.spansh_request SET outcome=$2 \
+			WHERE tier=$1 AND outcome='running'",
 		)
 		.bind(tier.as_str())
 		.bind(outcome.name())

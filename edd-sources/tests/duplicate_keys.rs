@@ -120,7 +120,7 @@ fn valid_escaped_strings_siblings_and_unsigned_values_keep_exact_output() {
 	);
 	assert_eq!(raw.observation.system_address.unwrap().get(), u64::MAX);
 	let rows=spansh(br#"[{"name":"s","id64":18446744073709551615,"bodies":[],"future":[{"x":1},{"x":2}],"quoted":"\\\" : [{\"x\":0}] \\\\"}]"#,4096).unwrap();
-	assert_eq!(serde_json::to_vec(&rows).unwrap(),br#"[{"bodies":[],"name":"s","observed_at":null,"position_ly":null,"provider":"spansh","system_address":"18446744073709551615"}]"#);
+	assert_eq!(serde_json::to_vec(&rows).unwrap(), br#"[{"bodies":[],"name":"s","observed_at":null,"position_ly":null,"provider":"spansh","system_address":"18446744073709551615"}]"#);
 	for raw in [
 		br#"[{"name":"s","extra":"unterminated}]"#.as_slice(),
 		br#"[{"name":"s","extra":"bad\q"}]"#,

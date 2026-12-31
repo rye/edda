@@ -69,10 +69,32 @@ fn record(sequence: u64, event: &Value) -> StoredRecord {
 	}
 }
 async fn raw_state(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('raw',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r) ORDER BY source_sequence) FROM edda_commander.raw_index r),'artifacts',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(a) ORDER BY kind,key) FROM edda_commander.artifact a),'extents',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(e) ORDER BY first_sequence) FROM edda_commander.receipt_extent e),'progress',(SELECT pg_catalog.to_jsonb(p)-'active_generation' FROM edda_commander.progress p))").fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('raw',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r) ORDER BY source_sequence) FROM \
+		edda_commander.raw_index r),'artifacts',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(a) ORDER BY kind,key) FROM \
+		edda_commander.artifact a),'extents',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(e) ORDER BY first_sequence) FROM \
+		edda_commander.receipt_extent e),'progress',(SELECT \
+		pg_catalog.to_jsonb(p)-'active_generation' FROM edda_commander.progress p))",
+	)
+	.fetch_one(db)
+	.await?)
 }
 async fn history(db: &mut PgConnection, ids: &[uuid::Uuid]) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('generations',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(g)-'state' ORDER BY id) FROM edda_commander.generation g WHERE id=ANY(($1::pg_catalog.text[])::pg_catalog.uuid[])),'checkpoints',(SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c) ORDER BY generation_id) FROM edda_commander.checkpoint c WHERE generation_id=ANY(($1::pg_catalog.text[])::pg_catalog.uuid[])))").bind(ids.iter().map(ToString::to_string).collect::<Vec<_>>()).fetch_one(db).await?)
+	Ok(sqlx::query_scalar(
+		"SELECT pg_catalog.jsonb_build_object('generations',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(g)-'state' ORDER BY id) FROM \
+		edda_commander.generation g WHERE \
+		id=ANY(($1::pg_catalog.text[])::pg_catalog.uuid[])),'checkpoints',(SELECT \
+		pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c) ORDER BY generation_id) FROM \
+		edda_commander.checkpoint c WHERE \
+		generation_id=ANY(($1::pg_catalog.text[])::pg_catalog.uuid[])))",
+	)
+	.bind(ids.iter().map(ToString::to_string).collect::<Vec<_>>())
+	.fetch_one(db)
+	.await?)
 }
 async fn source_generation(db: &mut PgConnection) -> Result<String> {
 	Ok(
@@ -133,11 +155,22 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 	for stored in [
 		record(
 			1,
-			&json!({"timestamp":"2000-01-01T00:00:00Z","event":"Location","SystemAddress":u64::MAX,"StarSystem":"PRIVATE lifecycle origin","StarPos":[1,2,3]}),
+			&json!({
+				"timestamp":"2000-01-01T00:00:00Z",
+				"event":"Location",
+				"SystemAddress":u64::MAX,
+				"StarSystem":"PRIVATE lifecycle origin",
+				"StarPos":[1,2,3]
+			}),
 		),
 		record(
 			2,
-			&json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),
+			&json!({
+				"event":"Materials",
+				"Raw":[{"Name":"polonium","Count":13}],
+				"Manufactured":[],
+				"Encoded":[]
+			}),
 		),
 	] {
 		private::private_write(
@@ -200,7 +233,15 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 			.await?;
 			ensure!(policy.configured && policy.metadata_limit == 8);
 			let selected = ids[..2].to_vec();
-			let before:Vec<Value>=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' FROM edda_commander.checkpoint c WHERE generation_id=ANY(($1::pg_catalog.text[])::pg_catalog.uuid[]) ORDER BY generation_id").bind(selected.iter().map(ToString::to_string).collect::<Vec<_>>()).fetch_all(&mut current.db).await?;
+			let before: Vec<Value> = sqlx::query_scalar(
+				"SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' \
+				FROM edda_commander.checkpoint c \
+				WHERE generation_id=ANY(($1::pg_catalog.text[])::pg_catalog.uuid[]) \
+				ORDER BY generation_id",
+			)
+			.bind(selected.iter().map(ToString::to_string).collect::<Vec<_>>())
+			.fetch_all(&mut current.db)
+			.await?;
 			let plan = commander_plan_generation_reclaim(
 				&mut current.db,
 				&current.root,
@@ -216,7 +257,15 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 				&plan,
 			)
 			.await?;
-			let after:Vec<Value>=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' FROM edda_commander.checkpoint c WHERE generation_id=ANY(($1::pg_catalog.text[])::pg_catalog.uuid[]) ORDER BY generation_id").bind(selected.iter().map(ToString::to_string).collect::<Vec<_>>()).fetch_all(&mut current.db).await?;
+			let after: Vec<Value> = sqlx::query_scalar(
+				"SELECT pg_catalog.to_jsonb(c)-'state_bytes'-'payload_state' \
+				FROM edda_commander.checkpoint c \
+				WHERE generation_id=ANY(($1::pg_catalog.text[])::pg_catalog.uuid[]) \
+				ORDER BY generation_id",
+			)
+			.bind(selected.iter().map(ToString::to_string).collect::<Vec<_>>())
+			.fetch_all(&mut current.db)
+			.await?;
 			ensure!(
 				before == after,
 				"reclaim altered retained checkpoint metadata"
@@ -285,7 +334,12 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 				.await
 				.is_err()
 		);
-		let acl:Option<String>=sqlx::query_scalar("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut restored).await?;
+		let acl: Option<String> = sqlx::query_scalar(
+			"SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database \
+			WHERE datname=pg_catalog.current_database()",
+		)
+		.fetch_one(&mut restored)
+		.await?;
 		let rebound = rebind_commander_physical(
 			&mut restored,
 			&root,
@@ -309,14 +363,29 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 			raw_hashes(&root)? == files,
 			"rebind changed canonical filesystem input bytes"
 		);
-		let retired:bool=sqlx::query_scalar("SELECT pg_catalog.bool_and(state='retired') FROM edda_commander.generation WHERE id=ANY(($1::pg_catalog.text[])::pg_catalog.uuid[])").bind(ids.iter().map(ToString::to_string).collect::<Vec<_>>()).fetch_one(&mut restored).await?;
+		let retired: bool = sqlx::query_scalar(
+			"SELECT pg_catalog.bool_and(state='retired') \
+			FROM edda_commander.generation \
+			WHERE id=ANY(($1::pg_catalog.text[])::pg_catalog.uuid[])",
+		)
+		.bind(ids.iter().map(ToString::to_string).collect::<Vec<_>>())
+		.fetch_one(&mut restored)
+		.await?;
 		ensure!(
 			retired,
 			"a retained old generation changed to an unexpected lifecycle state"
 		);
 		ensure!(epochs.insert(source_generation(&mut restored).await?));
 		ids.push(rebound.authority.generation_id);
-		ensure!(sqlx::query_scalar::<_,Option<String>>("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut restored).await?==acl);
+		ensure!(
+			sqlx::query_scalar::<_, Option<String>>(
+				"SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database \
+				WHERE datname=pg_catalog.current_database()"
+			)
+			.fetch_one(&mut restored)
+			.await?
+				== acl
+		);
 		for role in public
 			.names()
 			.into_iter()
@@ -332,7 +401,8 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 			);
 			ensure!(
 				!sqlx::query_scalar::<_, bool>(
-					"SELECT pg_catalog.has_database_privilege($1,pg_catalog.current_database(),'CONNECT')"
+					"SELECT pg_catalog.has_database_privilege($1,\
+					pg_catalog.current_database(),'CONNECT')"
 				)
 				.bind(&role)
 				.fetch_one(&mut restored)
@@ -343,7 +413,12 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 		if round >= 3 {
 			let delta = record(
 				if round == 3 { 3 } else { 4 },
-				&json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":if round==3 {2}else{3}}),
+				&json!({
+					"event":"MaterialCollected",
+					"Category":"Raw",
+					"Name":"polonium",
+					"Count":if round==3 {2}else{3}
+				}),
 			);
 			online
 				.append(&mut restored, std::slice::from_ref(&delta))
@@ -391,10 +466,12 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 			== "reconciliation_required"
 	);
 	let retained: Value = sqlx::query_scalar(
-        "SELECT pg_catalog.jsonb_build_object('projection',projection,'pending',pending_generation) FROM edda_cache.interest WHERE commander_id='synthetic'",
-    )
-    .fetch_one(&mut current.db)
-    .await?;
+		"SELECT pg_catalog.jsonb_build_object('projection',projection,'pending',\
+		pending_generation) FROM edda_cache.interest \
+		WHERE commander_id='synthetic'",
+	)
+	.fetch_one(&mut current.db)
+	.await?;
 	ensure!(
 		retained["projection"] == serde_json::to_value(&old_interest)?
 			&& retained["pending"] == latest.source_generation

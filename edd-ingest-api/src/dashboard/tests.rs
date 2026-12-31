@@ -755,7 +755,8 @@ async fn remote_worker_status_and_outcomes_come_from_the_database() -> anyhow::R
 
 	// The sample goes stale when updated_at stops advancing.
 	sqlx::query(
-		"UPDATE edda_galaxy.eddn_worker_status SET updated_at = now() - interval '5 minutes'",
+		"UPDATE edda_galaxy.eddn_worker_status \
+		SET updated_at = now() - interval '5 minutes'",
 	)
 	.execute(&mut db)
 	.await?;
@@ -843,7 +844,8 @@ async fn remote_worker_status_and_outcomes_come_from_the_database() -> anyhow::R
 	assert_eq!(own["source"], "spool");
 	assert_eq!(own["source_id"], local_id);
 	sqlx::query(
-		"UPDATE edda_galaxy.eddn_worker_status SET ack = 2, captured_through = 2 WHERE host = $1",
+		"UPDATE edda_galaxy.eddn_worker_status \
+		SET ack = 2, captured_through = 2 WHERE host = $1",
 	)
 	.bind(&host)
 	.execute(&mut db)

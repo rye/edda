@@ -228,7 +228,8 @@ async fn partial_searches_of_fast_statements(
 			// The name has to be one that the store knows, for a lookup to succeed.
 			let mut owner = fixture.database.connect().await?;
 			sqlx::raw_sql(
-				"INSERT INTO galaxy.term (vocabulary, code, name, known) VALUES ('allegiance', 32000, 'synthetic', false)",
+				"INSERT INTO galaxy.term (vocabulary, code, name, known) \
+				VALUES ('allegiance', 32000, 'synthetic', false)",
 			)
 			.execute(&mut owner)
 			.await?;

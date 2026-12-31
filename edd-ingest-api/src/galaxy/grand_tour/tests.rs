@@ -133,7 +133,8 @@ async fn a_tour_starts_where_the_commander_is_and_leaves_out_what_they_did() -> 
 	drop((session, place));
 	let start = Instant::now();
 	while sqlx::query_scalar::<_, bool>(
-		"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = 'edd-api-galaxy-tour')",
+		"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = \
+		'edd-api-galaxy-tour')",
 	)
 	.fetch_one(&mut db)
 	.await?

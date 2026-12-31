@@ -276,7 +276,8 @@ async fn a_comparison_only_reads_and_leaves_no_session() -> Result<()> {
 	drop(session);
 	let start = std::time::Instant::now();
 	while sqlx::query_scalar::<_, bool>(
-		"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1)",
+		"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() \
+		AND application_name = $1)",
 	)
 	.bind(COMPARISON)
 	.fetch_one(&mut db)

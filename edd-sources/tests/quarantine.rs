@@ -105,7 +105,9 @@ fn corrupted_or_truncated_framing_and_record_bounds_never_certify_eof() {
 		|_| Ok::<_, ()>(()),
 	)
 	.unwrap_err();
-	assert!(matches!(error,StreamFailure::Source(e) if e.code==SourceFailureCode::OversizedRecord));
+	assert!(
+		matches!(error, StreamFailure::Source(e) if e.code==SourceFailureCode::OversizedRecord)
+	);
 }
 #[test]
 fn bounded_diagnostics_and_consumer_errors_abort_instead_of_skipping() {
@@ -133,7 +135,7 @@ fn bounded_diagnostics_and_consumer_errors_abort_instead_of_skipping() {
 		.unwrap_err();
 		assert!(count <= 1);
 		assert!(
-			matches!(error,StreamFailure::Source(e) if e.reason==FailureReason::DiagnosticLimit)
+			matches!(error, StreamFailure::Source(e) if e.reason==FailureReason::DiagnosticLimit)
 		);
 	}
 	let mut input = Cursor::new(br#"[{"name":false},{"name":"never"}]"#);

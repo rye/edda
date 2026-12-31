@@ -137,7 +137,8 @@ impl Writer {
 		let mut written = Written::default();
 		loop {
 			let (ids, messages): (Vec<String>, Vec<String>) = sqlx::query_as(
-				"SELECT id::text, message FROM galaxy.held_message WHERE is_ready LIMIT $1",
+				"SELECT id::text, message FROM galaxy.held_message \
+				WHERE is_ready LIMIT $1",
 			)
 			.bind(PAGE)
 			.fetch_all(&mut self.db)

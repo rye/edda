@@ -183,12 +183,18 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 		"seed delta failed"
 	);
 	let old_bytes: Vec<u8> = sqlx::query_scalar(
-		"SELECT state_bytes FROM edda_commander.checkpoint WHERE generation_id=$1::text::uuid",
+		"SELECT state_bytes FROM edda_commander.checkpoint \
+		WHERE generation_id=$1::text::uuid",
 	)
 	.bind(generation.to_string())
 	.fetch_one(&mut db)
 	.await?;
-	let database_acl:Option<String>=sqlx::query_scalar("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut db).await?;
+	let database_acl: Option<String> = sqlx::query_scalar(
+		"SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database \
+		WHERE datname=pg_catalog.current_database()",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	let target = cluster.root().join("restored");
 	directory(&target)?;
 	for folder in ["records", "batches"] {
@@ -310,7 +316,8 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 		"completed retry changed epoch or activated a service"
 	);
 	let cloned: Vec<u8> = sqlx::query_scalar(
-		"SELECT state_bytes FROM edda_commander.checkpoint WHERE generation_id=$1::text::uuid",
+		"SELECT state_bytes FROM edda_commander.checkpoint \
+		WHERE generation_id=$1::text::uuid",
 	)
 	.bind(outcome.authority.generation_id.to_string())
 	.fetch_one(&mut db)
@@ -319,7 +326,16 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 		cloned == old_bytes,
 		"new checkpoint was not an exact immutable clone"
 	);
-	ensure!(sqlx::query_scalar::<_,Option<String>>("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut db).await?==database_acl,"rebind granted database access");
+	ensure!(
+		sqlx::query_scalar::<_, Option<String>>(
+			"SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database \
+			WHERE datname=pg_catalog.current_database()"
+		)
+		.fetch_one(&mut db)
+		.await?
+			== database_acl,
+		"rebind granted database access"
+	);
 	ensure!(
 		OnlineArchive::open(&mut db, &original, &previous)
 			.await

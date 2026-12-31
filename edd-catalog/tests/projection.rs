@@ -19,7 +19,14 @@ fn system(id: u64, name: &str, percent: f64, date: &str, position: &Value) -> Va
 		json!({"polonium":percent}),
 	);
 	b["observed_at"] = json!(date);
-	json!({"system_address":id.to_string(),"name":name,"position_ly":position,"observed_at":date,"provider":"edsm","bodies":[b]})
+	json!({
+		"system_address":id.to_string(),
+		"name":name,
+		"position_ly":position,
+		"observed_at":date,
+		"provider":"edsm",
+		"bodies":[b]
+	})
 }
 fn revision(extract: &Extract, revision: u32) -> Result<()> {
 	let path = extract.0.join("manifest.json");
@@ -92,7 +99,13 @@ async fn corrected_projection_wins_before_time_and_is_scoped_per_system() -> Res
 			)
 			.await?;
 			load_extract(&mut db, &new.0).await?;
-			let invalidated:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.position_correction_audit WHERE new_position IS NULL AND reason='active_parser_coordinates_unknown'").fetch_one(&mut db).await?;
+			let invalidated: i64 = sqlx::query_scalar(
+				"SELECT count(*) FROM edda_catalog.position_correction_audit \
+				WHERE new_position IS NULL \
+				AND reason='active_parser_coordinates_unknown'",
+			)
+			.fetch_one(&mut db)
+			.await?;
 			ensure!(
 				invalidated == 1,
 				"parser-invalid coordinate was not audited"
@@ -146,7 +159,8 @@ async fn corrected_projection_wins_before_time_and_is_scoped_per_system() -> Res
 		// An unchanged normalized stream is still a distinct parser projection.
 		let mut meta: Value = serde_json::from_slice(&std::fs::read(new.0.join("manifest.json"))?)?;
 		let prior: String = sqlx::query_scalar(
-			"SELECT artifact_key FROM edda_catalog.source_artifact WHERE normalizer_revision=2",
+			"SELECT artifact_key FROM edda_catalog.source_artifact \
+			WHERE normalizer_revision=2",
 		)
 		.fetch_one(&mut db)
 		.await?;

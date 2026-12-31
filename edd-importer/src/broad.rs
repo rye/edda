@@ -85,22 +85,22 @@ struct ScanArgs {
 	resume_run: Option<Uuid>,
 	/// Let the reservation be extended until this many seconds from the start, up to 86,400.
 	/// Without it, the scan has to be done within --resource-seconds.
-	#[arg(long,value_parser=clap::value_parser!(u32).range(1..=86400))]
+	#[arg(long, value_parser = clap::value_parser!(u32).range(1..=86400))]
 	overall_resource_seconds: Option<u32>,
 	/// Fail if the file has more systems than this, at most 262,144.
 	#[arg(long, default_value_t = 262144)]
 	max_records: u64,
 	/// Largest size of the file in bytes, at most 1 GiB.
-	#[arg(long,default_value_t=64*1024*1024)]
+	#[arg(long, default_value_t = 64*1024*1024)]
 	max_input_bytes: u64,
 	/// Largest record in bytes when decompressed, at most 16 MiB.
-	#[arg(long,default_value_t=16*1024*1024)]
+	#[arg(long, default_value_t = 16*1024*1024)]
 	max_record_bytes: u64,
 	/// Records per transaction, at most 64.
 	#[arg(long, default_value_t = 32)]
 	chunk_records: u64,
 	/// Bytes per transaction, from 1 KiB to 4 MiB.
-	#[arg(long,default_value_t=1024*1024)]
+	#[arg(long, default_value_t = 1024*1024)]
 	chunk_bytes: u64,
 	/// Add the bodies of at most this many systems, up to 262,144.
 	#[arg(long, default_value_t = 4096)]
@@ -109,7 +109,7 @@ struct ScanArgs {
 	#[arg(long, default_value_t = 100000)]
 	max_detail_bodies: u64,
 	/// Largest size of all added bodies in bytes, at most 64 MiB.
-	#[arg(long,default_value_t=64*1024*1024)]
+	#[arg(long, default_value_t = 64*1024*1024)]
 	max_detail_bytes: u64,
 }
 impl ScanArgs {
@@ -166,8 +166,8 @@ async fn wait_worker<T>(
 		}
 		let next = tokio::time::Instant::from_std(guard.next_lease_check()?);
 		tokio::select! {
-			result=&mut worker=>return result?,
-			()=tokio::time::sleep_until(next)=>{},
+			result=&mut worker => return result?,
+			() = tokio::time::sleep_until(next) => {},
 		}
 	}
 }
@@ -312,7 +312,19 @@ fn chunk(
 	let directory = root.join(name);
 	fs::create_dir(&directory)?;
 	write_file(&directory.join("systems.jsonl"), raw)?;
-	let manifest = json!({"format_version":2,"normalizer_revision":normalizer_revision(AdapterKind::SpanshSystemArray),"projection_families":[if identity{"system"}else{"body"}],"source":"spansh","source_sha256":artifact,"output_sha256":format!("{:x}",Sha256::digest(raw)),"output_bytes":raw.len(),"source_scan_complete":false,"systems_selected":records,"bodies_selected":bodies,"coverage":{"status":"partial"}});
+	let manifest = json!({
+		"format_version":2,
+		"normalizer_revision":normalizer_revision(AdapterKind::SpanshSystemArray),
+		"projection_families":[if identity{"system"}else{"body"}],
+		"source":"spansh",
+		"source_sha256":artifact,
+		"output_sha256":format!("{:x}",Sha256::digest(raw)),
+		"output_bytes":raw.len(),
+		"source_scan_complete":false,
+		"systems_selected":records,
+		"bodies_selected":bodies,
+		"coverage":{"status":"partial"}
+	});
 	write_file(
 		&directory.join("manifest.json"),
 		&serde_json::to_vec(&manifest)?,
@@ -400,8 +412,8 @@ async fn consume(
 		maintain(db, guard).await?;
 		let next = tokio::time::Instant::from_std(guard.next_lease_check()?);
 		let record = tokio::select! {
-			record=receiver.recv()=>match record {Some(record)=>record,None=>break},
-			()=tokio::time::sleep_until(next)=>continue,
+			record = receiver.recv() => match record {Some(record) => record, None => break},
+			() = tokio::time::sleep_until(next) => continue,
 		};
 		guard.check_live()?;
 		if record.ordinal <= saved.committed_records {

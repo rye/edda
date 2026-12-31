@@ -57,7 +57,13 @@ pub(crate) async fn audit(
 	started: Instant,
 	max_seconds: u32,
 ) -> Result<(u32, String)> {
-	let anchor:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(a) FROM edda_commander.authority_anchor a WHERE singleton AND pg_catalog.octet_length(authority::pg_catalog.text)<=4096").fetch_one(&mut *db).await?;
+	let anchor: Value = sqlx::query_scalar(
+		"SELECT pg_catalog.to_jsonb(a) \
+		FROM edda_commander.authority_anchor a WHERE singleton \
+		AND pg_catalog.octet_length(authority::pg_catalog.text)<=4096",
+	)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		anchor["singleton"] == true && anchor.as_object().is_some_and(|o| o.len() == 3),
 		"invalid authority history anchor"
@@ -69,13 +75,29 @@ pub(crate) async fn audit(
 			&& !tip.generation_id.is_nil(),
 		"authority anchor identity differs"
 	);
-	let summary=sqlx::query("SELECT pg_catalog.count(*) AS n,pg_catalog.count(*) FILTER(WHERE pg_catalog.octet_length(receipt::pg_catalog.text)>24576 OR pg_catalog.octet_length(previous::pg_catalog.text)>4096 OR pg_catalog.octet_length(next::pg_catalog.text)>4096) AS invalid FROM edda_commander.authority_transition").fetch_one(&mut *db).await?;
+	let summary = sqlx::query(
+		"SELECT pg_catalog.count(*) AS n,pg_catalog.count(*) FILTER(WHERE \
+		pg_catalog.octet_length(receipt::pg_catalog.text)>24576 OR \
+		pg_catalog.octet_length(previous::pg_catalog.text)>4096 OR \
+		pg_catalog.octet_length(next::pg_catalog.text)>4096) AS invalid \
+		FROM edda_commander.authority_transition",
+	)
+	.fetch_one(&mut *db)
+	.await?;
 	let count = u32::try_from(summary.get::<i64, _>("n"))?;
 	ensure!(
 		count < policy.metadata_limit && count <= 127 && summary.get::<i64, _>("invalid") == 0,
 		"authority history exceeds finite metadata budget"
 	);
-	let rows=sqlx::query("SELECT pg_catalog.to_jsonb(t) AS body,pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(receipt::pg_catalog.text,'UTF8')),'hex') AS actual_digest FROM edda_commander.authority_transition t ORDER BY ordinal LIMIT 128").fetch_all(&mut *db).await?;
+	let rows = sqlx::query(
+		"SELECT pg_catalog.to_jsonb(t) AS body,\
+		pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(receipt::pg_catalog.text,\
+		'UTF8')),'hex') AS actual_digest \
+		FROM edda_commander.authority_transition t ORDER BY ordinal \
+		LIMIT 128",
+	)
+	.fetch_all(&mut *db)
+	.await?;
 	ensure!(
 		rows.len() == count as usize,
 		"authority history inventory differs"
@@ -178,7 +200,13 @@ pub(crate) async fn audit(
 		let expected: String = if edge.through == 0 {
 			"0".repeat(64)
 		} else {
-			sqlx::query_scalar("SELECT prefix_sha256 FROM edda_commander.raw_index WHERE source_sequence=$1::pg_catalog.text::pg_catalog.numeric").bind(edge.through.to_string()).fetch_one(&mut *db).await?
+			sqlx::query_scalar(
+				"SELECT prefix_sha256 FROM edda_commander.raw_index \
+				WHERE source_sequence=$1::pg_catalog.text::pg_catalog.numeric",
+			)
+			.bind(edge.through.to_string())
+			.fetch_one(&mut *db)
+			.await?
 		};
 		ensure!(
 			expected == edge.prefix_sha256,
@@ -199,7 +227,16 @@ pub(crate) async fn audit(
 			),
 		] {
 			crate::backup::budget(started, max_seconds)?;
-			let proof=sqlx::query("SELECT g.state,g.parser_version,g.reducer_version,c.processed_through::pg_catalog.text,c.prefix_sha256,c.state_sha256,c.state_bytes_length FROM edda_commander.generation g JOIN edda_commander.checkpoint c ON c.generation_id=g.id WHERE g.id=$1::pg_catalog.text::pg_catalog.uuid").bind(id.to_string()).fetch_one(&mut *db).await?;
+			let proof = sqlx::query(
+				"SELECT g.state,g.parser_version,g.reducer_version,\
+				c.processed_through::pg_catalog.text,c.prefix_sha256,c.state_sha256,\
+				c.state_bytes_length FROM edda_commander.generation g \
+				JOIN edda_commander.checkpoint c ON c.generation_id=g.id \
+				WHERE g.id=$1::pg_catalog.text::pg_catalog.uuid",
+			)
+			.bind(id.to_string())
+			.fetch_one(&mut *db)
+			.await?;
 			let state: GenerationState = proof.try_get("state")?;
 			let through = proof.get::<String, _>("processed_through").parse::<u64>()?;
 			ensure!(
@@ -237,9 +274,22 @@ pub(crate) async fn audit(
 		("parser_upgrade", "parser_upgrade"),
 	] {
 		crate::backup::budget(started, max_seconds)?;
-		let receipt:Option<Value>=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.to_jsonb(r) FROM edda_commander.{table} r WHERE singleton AND state='verified'"))).fetch_optional(&mut *db).await?;
+		let receipt: Option<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+			"SELECT pg_catalog.to_jsonb(r) FROM edda_commander.{table} r \
+			WHERE singleton AND state='verified'"
+		)))
+		.fetch_optional(&mut *db)
+		.await?;
 		if let Some(receipt) = receipt {
-			let saved:Value=sqlx::query_scalar("SELECT receipt FROM edda_commander.authority_transition WHERE operation_id=($1->'intent'->>'operation_id')::pg_catalog.uuid AND kind=$2").bind(&receipt).bind(kind).fetch_one(&mut *db).await?;
+			let saved: Value = sqlx::query_scalar(
+				"SELECT receipt FROM edda_commander.authority_transition \
+				WHERE operation_id=($1->'intent'->>'operation_id')::pg_catalog.uuid \
+				AND kind=$2",
+			)
+			.bind(&receipt)
+			.bind(kind)
+			.fetch_one(&mut *db)
+			.await?;
 			ensure!(
 				saved == receipt,
 				"operational receipt differs from immutable authority history"

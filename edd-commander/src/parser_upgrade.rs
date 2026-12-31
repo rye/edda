@@ -311,20 +311,66 @@ pub async fn setup_parser_upgrade(
 ) -> Result<Value> {
 	let (root, held, lock) = acquire(db, path, limits).await?;
 	let start = Instant::now();
-	let result=async{
- let before=audit(db,&root,&held,limits,start,None).await?;before.authority.verify_archive(&root,&held)?;
- ensure!(before.migrations.iter().any(|m|m.version==31),"explicit lifecycle31 setup is required before parser upgrade setup");
- let mut tx=db.begin().await?;let result=async{crate::repository::lock(&mut tx).await?;sqlx::raw_sql("SET LOCAL synchronous_commit=on;SET LOCAL TimeZone='UTC'").execute(&mut *tx).await?;sqlx::query("SELECT edda_commander.generation_assert_operator()").execute(&mut *tx).await?;for (version, migration) in MIGRATIONS {
- let prior:Option<String>=sqlx::query_scalar("SELECT sha256 FROM edda_commander.schema_migration WHERE version=$1").bind(version).fetch_optional(&mut *tx).await?;
- let hash=crate::repository::sha(migration);
- if let Some(prior)=prior {ensure!(prior==hash,"parser upgrade migration checksum differs");}
- else {sqlx::raw_sql(migration).execute(&mut *tx).await?;sqlx::query("INSERT INTO edda_commander.schema_migration VALUES($1,$2)").bind(version).bind(hash).execute(&mut *tx).await?;}
- }
- Ok::<_,anyhow::Error>(())}.await;
- match result{Ok(())=>tx.commit().await?,Err(e)=>{tx.rollback().await?;return Err(e)}}
- let after=audit(db,&root,&held,limits,start,None).await?;ensure!(before.authority==after.authority&&before.prefix_sha256==after.prefix_sha256,"parser setup changed active authority");
- Ok(json!({"status":"parser_upgrade_ready","authority":after.authority,"supported_parser_versions":[1,2,3,4,5],"default_parser_version":1,"authority_transition_count":after.authority_transition_count,"services_activated":false}))
- }.await;
+	let result = async {
+		let before = audit(db, &root, &held, limits, start, None).await?;
+		before.authority.verify_archive(&root, &held)?;
+		ensure!(
+			before.migrations.iter().any(|m| m.version == 31),
+			"explicit lifecycle31 setup is required before parser upgrade setup"
+		);
+		let mut tx = db.begin().await?;
+		let result = async {
+			crate::repository::lock(&mut tx).await?;
+			sqlx::raw_sql("SET LOCAL synchronous_commit=on;SET LOCAL TimeZone='UTC'")
+				.execute(&mut *tx)
+				.await?;
+			sqlx::query("SELECT edda_commander.generation_assert_operator()")
+				.execute(&mut *tx)
+				.await?;
+			for (version, migration) in MIGRATIONS {
+				let prior: Option<String> = sqlx::query_scalar(
+					"SELECT sha256 FROM edda_commander.schema_migration WHERE version=$1",
+				)
+				.bind(version)
+				.fetch_optional(&mut *tx)
+				.await?;
+				let hash = crate::repository::sha(migration);
+				if let Some(prior) = prior {
+					ensure!(prior == hash, "parser upgrade migration checksum differs");
+				} else {
+					sqlx::raw_sql(migration).execute(&mut *tx).await?;
+					sqlx::query("INSERT INTO edda_commander.schema_migration VALUES($1,$2)")
+						.bind(version)
+						.bind(hash)
+						.execute(&mut *tx)
+						.await?;
+				}
+			}
+			Ok::<_, anyhow::Error>(())
+		}
+		.await;
+		match result {
+			Ok(()) => tx.commit().await?,
+			Err(e) => {
+				tx.rollback().await?;
+				return Err(e);
+			}
+		}
+		let after = audit(db, &root, &held, limits, start, None).await?;
+		ensure!(
+			before.authority == after.authority && before.prefix_sha256 == after.prefix_sha256,
+			"parser setup changed active authority"
+		);
+		Ok(json!({
+			"status":"parser_upgrade_ready",
+			"authority":after.authority,
+			"supported_parser_versions":[1,2,3,4,5],
+			"default_parser_version":1,
+			"authority_transition_count":after.authority_transition_count,
+			"services_activated":false
+		}))
+	}
+	.await;
 	lock.release(db, result).await
 }
 /// Plans to make `generation` the active one. It changes nothing yet.
@@ -357,7 +403,8 @@ pub async fn plan_parser_upgrade(
 		let plan: ParserUpgradePlan = serde_json::from_value(
 			port(
 				db,
-				"SELECT edda_commander.parser_upgrade_plan(($1->>'generation_id')::pg_catalog.uuid)",
+				"SELECT \
+				edda_commander.parser_upgrade_plan(($1->>'generation_id')::pg_catalog.uuid)",
 				json!({"generation_id":generation}),
 			)
 			.await?,
@@ -424,7 +471,8 @@ where
 		);
 		let bytes = bounded_json(plan, 16384)?;
 		let saved: Option<Value> = sqlx::query_scalar(
-			"SELECT pg_catalog.to_jsonb(u) FROM edda_commander.parser_upgrade u WHERE singleton",
+			"SELECT pg_catalog.to_jsonb(u) \
+			FROM edda_commander.parser_upgrade u WHERE singleton",
 		)
 		.fetch_optional(&mut *db)
 		.await?;
@@ -462,7 +510,8 @@ where
 			// The SQL proof checks the reviewed digest before publishing quarantine.
 			port(
 				db,
-				"SELECT '{}'::pg_catalog.jsonb FROM edda_commander.parser_upgrade_assert_proof($1,false)",
+				"SELECT '{}'::pg_catalog.jsonb \
+				FROM edda_commander.parser_upgrade_assert_proof($1,false)",
 				serde_json::to_value(plan)?,
 			)
 			.await?;
@@ -476,7 +525,8 @@ where
 		if matches!(state, Some(ChangeState::Applied | ChangeState::Verified)) {
 			port(
 				db,
-				"SELECT '{}'::pg_catalog.jsonb FROM edda_commander.parser_upgrade_assert_proof($1,true)",
+				"SELECT '{}'::pg_catalog.jsonb \
+				FROM edda_commander.parser_upgrade_assert_proof($1,true)",
 				serde_json::to_value(plan)?,
 			)
 			.await?;
@@ -495,7 +545,8 @@ where
 		remaining(start, limits)?;
 		port(
 			db,
-			"SELECT edda_commander.parser_upgrade_apply(($1->>'operation_id')::pg_catalog.uuid)",
+			"SELECT \
+			edda_commander.parser_upgrade_apply(($1->>'operation_id')::pg_catalog.uuid)",
 			json!({"operation_id":plan.operation_id}),
 		)
 		.await?;
@@ -508,7 +559,8 @@ where
 		plan.matches(&after, true)?;
 		port(
 			db,
-			"SELECT edda_commander.parser_upgrade_verify(($1->>'operation_id')::pg_catalog.uuid)",
+			"SELECT \
+			edda_commander.parser_upgrade_verify(($1->>'operation_id')::pg_catalog.uuid)",
 			json!({"operation_id":plan.operation_id}),
 		)
 		.await?;

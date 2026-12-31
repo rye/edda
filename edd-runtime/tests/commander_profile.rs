@@ -80,7 +80,12 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 		(&reader_login, &roles.reader),
 		(&interest_login, &roles.interest),
 	] {
-		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {cap} TO {login}"))).execute(&mut admin).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+			"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
+			NOBYPASSRLS;GRANT {cap} TO {login}"
+		)))
+		.execute(&mut admin)
+		.await?;
 	}
 	let mut writer =
 		PgConnection::connect_with(&database.options().username(&ingest_login)).await?;
@@ -188,10 +193,15 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 			"private reader escaped: {sql}"
 		);
 	}
-	let bad_interest = serde_json::json!({"confirmed_position":{"x":1,"y":2,"z":3,"raw_locator":"forbidden"},"observed_at":null,"received_at_unix":"100"});
+	let bad_interest = serde_json::json!({
+		"confirmed_position":{"x":1,"y":2,"z":3,"raw_locator":"forbidden"},
+		"observed_at":null,
+		"received_at_unix":"100"
+	});
 	ensure!(
 		sqlx::query(
-			"SELECT edda_commander.save_checkpoint($1::text::uuid,'0'::numeric,'1'::numeric,$2,$3,$4,1,1)"
+			"SELECT edda_commander.save_checkpoint($1::text::uuid,'0'::numeric,\
+			'1'::numeric,$2,$3,$4,1,1)"
 		)
 		.bind(generation.to_string())
 		.bind(&state.prefix_sha256)
@@ -235,7 +245,12 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 	);
 	// Column-only dormant grants and wrong projection scope are visible to audits;
 	// rejection never strips or repairs an operator's unrelated grant.
-	sqlx::raw_sql("CREATE SCHEMA edd_other_private;CREATE VIEW edd_other_private.unrelated_raw AS SELECT event_id FROM edda_commander.raw_index").execute(&mut admin).await?;
+	sqlx::raw_sql(
+		"CREATE SCHEMA edd_other_private;CREATE VIEW edd_other_private.unrelated_raw \
+		AS SELECT event_id FROM edda_commander.raw_index",
+	)
+	.execute(&mut admin)
+	.await?;
 	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT SELECT ON edd_other_private.unrelated_raw TO {}",
 		roles.reader
@@ -269,7 +284,8 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 				.is_err()
 	);
 	let remains: bool = sqlx::query_scalar(
-		"SELECT pg_catalog.has_column_privilege($1,'edda_commander.raw_index','event_id','SELECT')",
+		"SELECT pg_catalog.has_column_privilege($1,'edda_commander.raw_index','event_id',\
+		'SELECT')",
 	)
 	.bind(&roles.reader)
 	.fetch_one(&mut admin)

@@ -100,7 +100,8 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	.fetch_all(&mut *db)
 	.await?;
 	let schemas: Vec<String> = sqlx::query_scalar(
-		"SELECT quote_ident(nspname) FROM pg_namespace WHERE nspname IN ('galaxy','edda_galaxy')",
+		"SELECT quote_ident(nspname) FROM pg_namespace \
+		WHERE nspname IN ('galaxy','edda_galaxy')",
 	)
 	.fetch_all(&mut *db)
 	.await?;
@@ -147,7 +148,13 @@ pub async fn grant_dashboard(db: &mut PgConnection, role: &str) -> Result<()> {
 
 /// The quoted name of a role that has no power over the server.
 async fn restricted(db: &mut PgConnection, role: &str) -> Result<String> {
-	let safe: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$1 AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))").bind(role).fetch_one(&mut *db).await?;
+	let safe: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$1 AND NOT(rolsuper OR \
+		rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))",
+	)
+	.bind(role)
+	.fetch_one(&mut *db)
+	.await?;
 	ensure!(
 		safe,
 		"{role} must be an existing restricted PostgreSQL role"

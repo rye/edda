@@ -144,7 +144,12 @@ impl AcquisitionReservation {
 	}
 }
 pub(super) async fn read_resource_policy(db: &mut PgConnection) -> Result<(i64, ResourcePolicy)> {
-	let row=sqlx::query("SELECT revision,to_jsonb(p)-'singleton'-'revision' AS policy FROM edda_ingestion.resource_policy p WHERE singleton").fetch_one(db).await?;
+	let row = sqlx::query(
+		"SELECT revision,to_jsonb(p)-'singleton'-'revision' AS policy \
+		FROM edda_ingestion.resource_policy p WHERE singleton",
+	)
+	.fetch_one(db)
+	.await?;
 	Ok((
 		row.get("revision"),
 		serde_json::from_value(row.get("policy"))?,
@@ -458,7 +463,19 @@ pub(super) async fn ensure_renewal_idle(db: &mut PgConnection) -> Result<()> {
 /// Qualification precedes observation invalidation, even for an operator
 /// session deliberately downscoped to a private schema owner with table rights.
 pub(super) async fn ensure_renewal_operator(db: &mut PgConnection) -> Result<()> {
-	let operator:bool=tokio::time::timeout(Duration::from_secs(1),sqlx::query_scalar("SELECT coalesce(pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,'pg_database_owner','MEMBER')),false) FROM pg_catalog.pg_roles r WHERE r.rolname OPERATOR(pg_catalog.=) current_user OR r.rolname OPERATOR(pg_catalog.=) session_user").fetch_one(db)).await.context("resource renewal operator qualification timed out")??;
+	let operator: bool = tokio::time::timeout(
+		Duration::from_secs(1),
+		sqlx::query_scalar(
+			"SELECT coalesce(pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,\
+			'pg_database_owner','MEMBER')),false) \
+			FROM pg_catalog.pg_roles r \
+			WHERE r.rolname OPERATOR(pg_catalog.=) current_user \
+			OR r.rolname OPERATOR(pg_catalog.=) session_user",
+		)
+		.fetch_one(db),
+	)
+	.await
+	.context("resource renewal operator qualification timed out")??;
 	ensure!(
 		operator,
 		"renewable acquisition requires current and session operator authority"
@@ -600,7 +617,14 @@ pub struct RegisteredSources {
 ///
 /// Returns an error if the database fails.
 pub async fn registered_resource_summary(db: &mut PgConnection) -> Result<RegisteredSources> {
-	let row=sqlx::query("SELECT count(*) AS references,coalesce(sum(bytes),0)::bigint AS stream_bytes,coalesce(sum(cardinality(systems)),0)::bigint AS source_system_entries,coalesce(sum(bodies),0)::bigint AS source_body_entries FROM edda_ingestion.source_reference").fetch_one(db).await?;
+	let row = sqlx::query(
+		"SELECT count(*) AS references,coalesce(sum(bytes),0)::bigint AS stream_bytes,\
+		coalesce(sum(cardinality(systems)),0)::bigint AS source_system_entries,\
+		coalesce(sum(bodies),0)::bigint AS source_body_entries \
+		FROM edda_ingestion.source_reference",
+	)
+	.fetch_one(db)
+	.await?;
 	Ok(RegisteredSources {
 		references: row.get("references"),
 		declared_stream_bytes: row.get("stream_bytes"),

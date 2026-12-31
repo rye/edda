@@ -25,13 +25,13 @@ struct Args {
 	#[arg(long)]
 	journal_dir: PathBuf,
 	/// Give up if the files have more lines than this.
-	#[arg(long, default_value_t=100_000, value_parser=clap::value_parser!(u64).range(1..=5_000_000))]
+	#[arg(long, default_value_t = 100_000, value_parser = clap::value_parser!(u64).range(1..=5_000_000))]
 	max_records: u64,
 	/// Give up if the files have more bytes than this.
-	#[arg(long, default_value_t=64*1024*1024, value_parser=clap::value_parser!(u64).range(1..=1_099_511_627_776))]
+	#[arg(long, default_value_t = 64*1024*1024, value_parser = clap::value_parser!(u64).range(1..=1_099_511_627_776))]
 	max_source_bytes: u64,
 	/// How many differences to show in detail, from 0 to 100.
-	#[arg(long, default_value_t=20, value_parser=clap::value_parser!(u32).range(0..=100))]
+	#[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(0..=100))]
 	max_samples: u32,
 }
 fn journal_files(directory: &std::path::Path) -> Result<Vec<PathBuf>> {
@@ -114,7 +114,10 @@ impl MaterialAudit {
 					"file_changed_since_prior_snapshot":previous.map(|(_,file)|file != file_index),
 					"material_event_counts":self.interval_events.get(&result.category).cloned().unwrap_or_default(),
 					"last_inventory_event":materials.evidence(result.category)
-						.map(|evidence|json!({"sequence":evidence.sequence,"event_kind":evidence.event_kind}))
+						.map(|evidence|json!({
+							"sequence":evidence.sequence,
+							"event_kind":evidence.event_kind
+						}))
 				}}));
 			}
 			self.previous_snapshots

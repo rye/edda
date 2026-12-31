@@ -312,12 +312,24 @@ impl Server {
 						)
 						.await?;
 						sqlx::query(
-							"UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton",
+							"UPDATE edda_ingestion.resource_observation SET valid=false \
+							WHERE singleton",
 						)
 						.execute(&mut db)
 						.await?;
 					}
-					json!({"id64":42,"name":"Synthetic","bodies":[{"bodyId":1,"name":"Synthetic 1","isLandable":true,"materials":{"Polonium":1.1}}]})
+					json!({
+						"id64":42,
+						"name":"Synthetic",
+						"bodies":[
+							{
+								"bodyId":1,
+								"name":"Synthetic 1",
+								"isLandable":true,
+								"materials":{"Polonium":1.1}
+							}
+						]
+					})
 				};
 				let body = serde_json::to_vec(&body)?;
 				socket
@@ -451,7 +463,15 @@ async fn registration_expiry_rolls_back_and_keeps_recovery_commitment() -> Resul
 	);
 	edd_ingestion::finish_acquisition(&mut admin, guard).await?;
 	edd_ingestion::observe_resources(&mut admin).await?;
-	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.delay_registration_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(1.2);RETURN NEW;END $$;CREATE TRIGGER delay_registration_test BEFORE INSERT ON edda_ingestion.source_access FOR EACH ROW EXECUTE FUNCTION edda_ingestion.delay_registration_test();").execute(&mut admin).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_ingestion.delay_registration_test() RETURNS trigger \
+		LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(1.2);RETURN NEW;END \
+		$$;CREATE TRIGGER delay_registration_test BEFORE \
+		INSERT ON edda_ingestion.source_access FOR EACH ROW EXECUTE FUNCTION \
+		edda_ingestion.delay_registration_test();",
+	)
+	.execute(&mut admin)
+	.await?;
 	let mut register = command("register", database.name());
 	register
 		.args(["--resource-seconds", "1", "--resource-staging-dir"])

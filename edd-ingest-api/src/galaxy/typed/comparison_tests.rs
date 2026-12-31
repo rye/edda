@@ -335,7 +335,8 @@ async fn a_comparison_gives_way_and_leaves_nothing_behind() -> anyhow::Result<()
 		let mut db = fixture.database.connect().await.unwrap();
 		loop {
 			let runs: bool = sqlx::query_scalar(
-				"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = $1 AND wait_event = 'PgSleep')",
+				"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = $1 \
+				AND wait_event = 'PgSleep')",
 			)
 			.bind(COMPARISON)
 			.fetch_one(&mut db)

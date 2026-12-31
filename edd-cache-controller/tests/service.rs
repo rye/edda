@@ -79,12 +79,23 @@ async fn start(
 	))
 }
 async fn wait_backend_exit(admin: &mut sqlx::PgConnection, login: &str) -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(8),async {
-        loop {
-            let n:i64=sqlx::query_scalar("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND usename=$1 AND application_name='edd-cache-controller'").bind(login).fetch_one(&mut *admin).await?;
-            if n==0{return Ok::<_,anyhow::Error>(());}tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }).await??;
+	tokio::time::timeout(Duration::from_secs(8), async {
+		loop {
+			let n: i64 = sqlx::query_scalar(
+				"SELECT count(*) FROM pg_catalog.pg_stat_activity \
+				WHERE datname=current_database() AND usename=$1 \
+				AND application_name='edd-cache-controller'",
+			)
+			.bind(login)
+			.fetch_one(&mut *admin)
+			.await?;
+			if n == 0 {
+				return Ok::<_, anyhow::Error>(());
+			}
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await??;
 	Ok(())
 }
 
@@ -182,18 +193,38 @@ async fn restricted_controller_restarts_and_rolls_back_inflight_admission_after_
 	);
 	// Hold a new admission inside its transaction, confirm that backend state,
 	// then kill only this test-owned child. No acceptance may escape the crash.
-	sqlx::raw_sql("CREATE FUNCTION edda_cache.zz_delay_admit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(1);RETURN NEW;END $$;CREATE TRIGGER zz_delay_admit BEFORE INSERT ON edda_cache.demand FOR EACH ROW EXECUTE FUNCTION edda_cache.zz_delay_admit();").execute(&mut admin).await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION edda_cache.zz_delay_admit() RETURNS trigger LANGUAGE plpgsql \
+		AS $$ BEGIN PERFORM pg_catalog.pg_sleep(1);RETURN NEW;END $$;CREATE TRIGGER \
+		zz_delay_admit BEFORE \
+		INSERT ON edda_cache.demand FOR EACH ROW EXECUTE FUNCTION \
+		edda_cache.zz_delay_admit();",
+	)
+	.execute(&mut admin)
+	.await?;
 	let inflight = tokio::spawn(async move {
 		client
 			.submit(&fixture::request(1000.0, 0.0, "controller-key-0002"))
 			.await
 	});
-	tokio::time::timeout(Duration::from_secs(5),async {
-        loop {
-            let sleeping:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND usename=$1 AND application_name='edd-cache-controller' AND state='active' AND wait_event='PgSleep')").bind(&login).fetch_one(&mut admin).await?;
-            if sleeping{return Ok::<_,anyhow::Error>(());}tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }).await??;
+	tokio::time::timeout(Duration::from_secs(5), async {
+		loop {
+			let sleeping: bool = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE \
+				datname=current_database() AND usename=$1 AND \
+				application_name='edd-cache-controller' AND state='active' AND \
+				wait_event='PgSleep')",
+			)
+			.bind(&login)
+			.fetch_one(&mut admin)
+			.await?;
+			if sleeping {
+				return Ok::<_, anyhow::Error>(());
+			}
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	})
+	.await??;
 	second.start_kill()?;
 	let _ = tokio::time::timeout(Duration::from_secs(8), second.wait()).await??;
 	ensure!(

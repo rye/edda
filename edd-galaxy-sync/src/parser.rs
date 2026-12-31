@@ -539,7 +539,11 @@ mod tests {
 				.collect::<Vec<_>>();
 			let system = json!({
 				"id64": 3_000_000 + ordinal, "name": format!("Sector {} A", ordinal % 2048),
-				"coords": {"x": bits % 16_384, "y": (bits >> 16) % 4096, "z": (bits >> 30) % 16_384},
+				"coords": {
+					"x": bits % 16_384,
+					"y": (bits >> 16) % 4096,
+					"z": (bits >> 30) % 16_384
+				},
 				"bodies": bodies,
 			});
 			record.clear();
@@ -610,7 +614,10 @@ mod tests {
 	#[test]
 	fn large_valid_message_and_missing_checksum() -> Result<()> {
 		use std::io::Write;
-		let v = serde_json::json!({"$schemaRef":"commodity/3","message":{"commodities":[{"name":"x","padding":"z".repeat(100_000)}]}});
+		let v = serde_json::json!({
+			"$schemaRef":"commodity/3",
+			"message":{"commodities":[{"name":"x","padding":"z".repeat(100_000)}]}
+		});
 		let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
 		e.write_all(&serde_json::to_vec(&v)?)?;
 		let b = e.finish()?;

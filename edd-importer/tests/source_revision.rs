@@ -31,7 +31,16 @@ impl Extract {
 		let mut bytes = serde_json::to_vec(&json!({"distance_ly":0,"system":system}))?;
 		bytes.push(b'\n');
 		fs::write(path.join("systems.jsonl"), &bytes)?;
-		let mut manifest = json!({"format_version":format,"source":provider,"source_sha256":format!("{:x}",Sha256::digest(raw)),"output_sha256":format!("{:x}",Sha256::digest(&bytes)),"source_scan_complete":true,"systems_selected":1,"bodies_selected":system["bodies"].as_array().map_or(0,Vec::len),"coverage":{"status":"partial"}});
+		let mut manifest = json!({
+			"format_version":format,
+			"source":provider,
+			"source_sha256":format!("{:x}",Sha256::digest(raw)),
+			"output_sha256":format!("{:x}",Sha256::digest(&bytes)),
+			"source_scan_complete":true,
+			"systems_selected":1,
+			"bodies_selected":system["bodies"].as_array().map_or(0,Vec::len),
+			"coverage":{"status":"partial"}
+		});
 		if let Some(revision) = revision {
 			manifest["normalizer_revision"] = json!(revision);
 		}
@@ -98,7 +107,14 @@ async fn new_spansh_unknown_arrival_supersedes_retained_legacy_value_without_cha
 			body["body"]["attributes"]["temperature_k"] == 150.5,
 			"body was missing rather than corrected"
 		);
-		let old_values:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.body_observation o JOIN edda_catalog.source_artifact a USING(artifact_key) WHERE a.provider='spansh' AND a.normalizer_revision=2 AND o.arrival_distance_ls=1234.5").fetch_one(&mut db).await?;
+		let old_values: i64 = sqlx::query_scalar(
+			"SELECT count(*) FROM edda_catalog.body_observation o \
+			JOIN edda_catalog.source_artifact a USING(artifact_key) \
+			WHERE a.provider='spansh' AND a.normalizer_revision=2 \
+			AND o.arrival_distance_ls=1234.5",
+		)
+		.fetch_one(&mut db)
+		.await?;
 		ensure!(old_values == 1, "historical observation was overwritten");
 		let public: Vec<Value> =
 			sqlx::query_scalar("SELECT manifest FROM edda_catalog.source_artifact")
@@ -138,7 +154,13 @@ async fn new_spansh_unknown_arrival_supersedes_retained_legacy_value_without_cha
 			body["body"]["attributes"]["arrival_distance_ls"] == 42.5,
 			"EDSM legacy LS mapping changed"
 		);
-		let revisions:Vec<i32>=sqlx::query_scalar("SELECT normalizer_revision FROM edda_catalog.source_artifact WHERE provider='edsm' ORDER BY normalizer_revision").fetch_all(&mut db).await?;
+		let revisions: Vec<i32> = sqlx::query_scalar(
+			"SELECT normalizer_revision \
+			FROM edda_catalog.source_artifact WHERE provider='edsm' \
+			ORDER BY normalizer_revision",
+		)
+		.fetch_all(&mut db)
+		.await?;
 		ensure!(
 			revisions == vec![1, 2],
 			"old format identity was upgraded or discarded"

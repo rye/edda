@@ -1,7 +1,23 @@
 use super::*;
 
 fn report(time: &str, provided: u64) -> Value {
-	json!({"event":"ColonisationConstructionDepot","timestamp":time,"MarketID":4_397_861_635_u64,"ConstructionProgress":0.048_875,"ConstructionComplete":false,"ConstructionFailed":false,"ResourcesRequired":[{"Name":"$structuralregulators_name;","Name_Localised":"Structural Regulators","RequiredAmount":678,"ProvidedAmount":provided,"Payment":2503}]})
+	json!({
+		"event":"ColonisationConstructionDepot",
+		"timestamp":time,
+		"MarketID":4_397_861_635_u64,
+		"ConstructionProgress":0.048_875,
+		"ConstructionComplete":false,
+		"ConstructionFailed":false,
+		"ResourcesRequired":[
+			{
+				"Name":"$structuralregulators_name;",
+				"Name_Localised":"Structural Regulators",
+				"RequiredAmount":678,
+				"ProvidedAmount":provided,
+				"Payment":2503
+			}
+		]
+	})
 }
 async fn read(f: &Fixture, extra: &str) -> Result<Value> {
 	tokio::time::timeout(Duration::from_secs(8), async {
@@ -33,7 +49,12 @@ async fn construction_cache_uses_only_the_verified_processed_prefix_and_rebuilds
 	f.start().await?;
 	let docked = record(
 		1,
-		json!({"event":"Docked","MarketID":4_397_861_635_u64,"StationName":"Planetary Construction Site: Crumbling Castle","StarSystem":"HIP 76875"}),
+		json!({
+			"event":"Docked",
+			"MarketID":4_397_861_635_u64,
+			"StationName":"Planetary Construction Site: Crumbling Castle",
+			"StarSystem":"HIP 76875"
+		}),
 	);
 	let before = record(2, report("2026-10-31T22:46:30Z", 143));
 	let after = record(4, report("2026-10-31T23:01:15Z", 678));
@@ -60,7 +81,15 @@ async fn construction_cache_uses_only_the_verified_processed_prefix_and_rebuilds
 	f.stop(false).await?;
 	f.start().await?;
 	ensure!(read(&f, "").await?["snapshot"]["resources"][0]["remaining"] == 535);
-	f.post(&batch(vec![record(3,json!({"event":"ColonisationContribution","MarketID":4_397_861_635_u64,"Contributions":[{"Name":"$StructuralRegulators_name;","Amount":535}]}))])).await?;
+	f.post(&batch(vec![record(
+		3,
+		json!({
+			"event":"ColonisationContribution",
+			"MarketID":4_397_861_635_u64,
+			"Contributions":[{"Name":"$StructuralRegulators_name;","Amount":535}]
+		}),
+	)]))
+	.await?;
 	f.wait_through(4).await?;
 	let latest = read(&f, "").await?;
 	let cli = eddington::command("admin")

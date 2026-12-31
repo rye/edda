@@ -79,7 +79,7 @@ struct Args {
 	#[arg(long)]
 	allow_loopback_http: bool,
 	/// Seconds between two passes.
-	#[arg(long,default_value_t=5,value_parser=clap::value_parser!(u32).range(1..=60))]
+	#[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=60))]
 	tick_seconds: u32,
 	/// Start even if the database login has more rights than the service needs. Only for
 	/// development in a database of its own.
@@ -170,19 +170,21 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		let (polls, passes) = (CauseLog::default(), CauseLog::default());
 		loop {
 			tokio::select! {
-				_=background_stop.changed()=>break,
-				_=interval.tick()=>{
-					let pass=async {
+				_ = background_stop.changed() => break,
+				_ = interval.tick() => {
+					let pass = async {
 						if let Some(client)=&client {match client.read().await {
-							Ok(interest)=>{polls.succeeded();edd_cache::update_interest(&mut *background_pool.acquire().await?,&interest).await?;},
-							Err(error)=>if let Some(cause)=polls.failed(&error) {eprintln!("warning: cannot ask the API server where the commander is; trying again every {} seconds: {cause}",args.tick_seconds);},
+							Ok(interest) => {polls.succeeded();edd_cache::update_interest(&mut *background_pool.acquire().await?, &interest).await?;},
+							Err(error) => if let Some(cause) = polls.failed(&error) {eprintln!("warning: cannot ask the API server where the commander is; \
+								trying again every {} seconds: {cause}", args.tick_seconds);},
 						}}
-						let result=edd_cache::tick(&mut *background_pool.acquire().await?).await?;
-						eprintln!("{}",serde_json::to_string(&result)?);Ok::<_,anyhow::Error>(())
+						let result = edd_cache::tick(&mut *background_pool.acquire().await?).await?;
+						eprintln!("{}", serde_json::to_string(&result)?);Ok::<_, anyhow::Error>(())
 					};
-					tokio::select! {_=background_stop.changed()=>break,result=pass=>match result {
-						Ok(())=>{passes.succeeded();}
-						Err(error)=>if let Some(cause)=passes.failed(&error) {eprintln!("warning: a pass of the cache controller failed; trying again every {} seconds: {cause}",args.tick_seconds);}
+					tokio::select! {_ = background_stop.changed() => break, result = pass => match result {
+						Ok(()) => {passes.succeeded();}
+						Err(error) => if let Some(cause) = passes.failed(&error) {eprintln!("warning: a pass of the cache controller failed; trying again \
+							every {} seconds: {cause}", args.tick_seconds);}
 					}}
 				}
 			}

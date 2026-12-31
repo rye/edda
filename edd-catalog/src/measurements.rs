@@ -26,8 +26,15 @@ pub struct ResourceCounts {
 ///
 /// Returns an error if the database fails.
 pub async fn resource_counts(db: &mut PgConnection) -> Result<ResourceCounts> {
-	let row = sqlx::query("SELECT (SELECT count(*) FROM edda_catalog.system_catalog) AS systems,(SELECT count(*) FROM edda_catalog.system_positions) AS positions,(SELECT count(*) FROM edda_catalog.body_catalog) AS body_identities,(SELECT count(*) FROM edda_catalog.body_observation) AS body_observations,(SELECT count(*) FROM edda_catalog.body_material_observation) AS material_observations")
-		.fetch_one(db).await?;
+	let row = sqlx::query(
+		"SELECT (SELECT count(*) FROM edda_catalog.system_catalog) AS systems,(SELECT \
+		count(*) FROM edda_catalog.system_positions) AS positions,(SELECT count(*) FROM \
+		edda_catalog.body_catalog) AS body_identities,(SELECT count(*) FROM \
+		edda_catalog.body_observation) AS body_observations,(SELECT count(*) FROM \
+		edda_catalog.body_material_observation) AS material_observations",
+	)
+	.fetch_one(db)
+	.await?;
 	Ok(ResourceCounts {
 		systems: row.get("systems"),
 		positions: row.get("positions"),

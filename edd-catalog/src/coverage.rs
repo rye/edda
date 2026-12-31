@@ -198,10 +198,49 @@ pub(crate) async fn record(
 		reasons,
 	} in drafts
 	{
-		sqlx::query("INSERT INTO edda_catalog.source_system_coverage(artifact_key,system_id,tier,status,fields,reasons,selection_policy,completed_at,retained_generation,earliest_observed_at,latest_observed_at,unknown_observation_times) SELECT $1,$2,$3,$4,$5,$6,'exact-source-system-fields-v1',clock_timestamp(),$7,CASE WHEN $3='system_coordinates' THEN ($8::text)::timestamptz ELSE min(o.observed_at) END,CASE WHEN $3='system_coordinates' THEN ($8::text)::timestamptz ELSE max(o.observed_at) END,CASE WHEN $3='system_coordinates' THEN CASE WHEN $8::text IS NULL THEN 1 ELSE 0 END ELSE count(*) FILTER(WHERE o.observed_at IS NULL) END FROM edda_catalog.body_catalog b JOIN edda_catalog.body_observation o ON o.body_id=b.id WHERE b.system_id=$2 AND o.artifact_key=$1 ON CONFLICT(artifact_key,system_id,tier) DO UPDATE SET status=EXCLUDED.status,fields=EXCLUDED.fields,reasons=EXCLUDED.reasons,selection_policy=EXCLUDED.selection_policy,completed_at=EXCLUDED.completed_at,retained_generation=EXCLUDED.retained_generation,earliest_observed_at=EXCLUDED.earliest_observed_at,latest_observed_at=EXCLUDED.latest_observed_at,unknown_observation_times=EXCLUDED.unknown_observation_times")
-            .bind(artifact).bind(system).bind(tier.as_str()).bind(status).bind(sqlx::types::Json(fields)).bind(sqlx::types::Json(reasons)).bind(generation).bind(position_observed_at).execute(&mut *db).await?;
+		sqlx::query(
+			"INSERT INTO edda_catalog.source_system_coverage(artifact_key,system_id,tier,\
+			status,fields,reasons,selection_policy,completed_at,retained_generation,\
+			earliest_observed_at,latest_observed_at,unknown_observation_times) \
+			SELECT $1,$2,$3,$4,$5,$6,'exact-source-system-fields-v1',clock_timestamp(),$7,\
+			CASE WHEN $3='system_coordinates' THEN ($8::text)::timestamptz ELSE \
+			min(o.observed_at) END,CASE WHEN $3='system_coordinates' THEN \
+			($8::text)::timestamptz ELSE max(o.observed_at) END,CASE WHEN \
+			$3='system_coordinates' THEN CASE WHEN $8::text IS NULL THEN 1 ELSE 0 END ELSE \
+			count(*) FILTER(WHERE o.observed_at IS NULL) END \
+			FROM edda_catalog.body_catalog b \
+			JOIN edda_catalog.body_observation o ON o.body_id=b.id \
+			WHERE b.system_id=$2 \
+			AND o.artifact_key=$1 ON CONFLICT(artifact_key,system_id,tier) \
+			DO UPDATE \
+			SET status=EXCLUDED.status,fields=EXCLUDED.fields,reasons=EXCLUDED.reasons,\
+			selection_policy=EXCLUDED.selection_policy,completed_at=EXCLUDED.completed_at,\
+			retained_generation=EXCLUDED.retained_generation,\
+			earliest_observed_at=EXCLUDED.earliest_observed_at,\
+			latest_observed_at=EXCLUDED.latest_observed_at,\
+			unknown_observation_times=EXCLUDED.unknown_observation_times",
+		)
+		.bind(artifact)
+		.bind(system)
+		.bind(tier.as_str())
+		.bind(status)
+		.bind(sqlx::types::Json(fields))
+		.bind(sqlx::types::Json(reasons))
+		.bind(generation)
+		.bind(position_observed_at)
+		.execute(&mut *db)
+		.await?;
 		if source_quarantined {
-			sqlx::query("UPDATE edda_catalog.source_system_coverage SET unknown_observation_times=greatest(1,unknown_observation_times) WHERE artifact_key=$1 AND system_id=$2 AND tier=$3").bind(artifact).bind(system).bind(tier.as_str()).execute(&mut *db).await?;
+			sqlx::query(
+				"UPDATE edda_catalog.source_system_coverage \
+				SET unknown_observation_times=greatest(1,unknown_observation_times) \
+				WHERE artifact_key=$1 AND system_id=$2 AND tier=$3",
+			)
+			.bind(artifact)
+			.bind(system)
+			.bind(tier.as_str())
+			.execute(&mut *db)
+			.await?;
 		}
 	}
 	Ok(())
@@ -247,12 +286,33 @@ pub async fn coverage_for_system(
 		.execute(&mut *tx)
 		.await?;
 	let generation = catalog_generation(&mut tx).await?;
-	let rows=sqlx::query("SELECT c.*,c.completed_at::text AS completion_time,c.earliest_observed_at::text AS first_observation,c.latest_observed_at::text AS last_observation,a.provider,a.source_sha256,a.normalizer_revision,CASE WHEN p.active_revision IS NULL THEN 'legacy' WHEN p.active_revision=a.normalizer_revision THEN 'active' ELSE 'superseded' END AS projection_status FROM edda_catalog.source_system_coverage c JOIN edda_catalog.system_catalog s ON s.id=c.system_id JOIN edda_catalog.source_artifact a USING(artifact_key) LEFT JOIN edda_catalog.source_projection_activation p ON p.provider=a.provider AND p.source_snapshot_key=a.source_snapshot_key AND p.system_id=c.system_id AND p.family=CASE WHEN c.tier='system_coordinates' THEN 'system' ELSE 'body' END WHERE s.system_address=($1::text)::numeric ORDER BY a.provider,c.artifact_key,c.tier LIMIT $2")
-        .bind(address.to_string()).bind(i64::from(limit)+1).fetch_all(&mut *tx).await?;
+	let rows = sqlx::query(
+		"SELECT c.*,c.completed_at::text AS completion_time,c.earliest_observed_at::text \
+		AS first_observation,c.latest_observed_at::text AS last_observation,a.provider,\
+		a.source_sha256,a.normalizer_revision,CASE WHEN p.active_revision IS NULL THEN \
+		'legacy' WHEN p.active_revision=a.normalizer_revision THEN 'active' ELSE \
+		'superseded' END AS projection_status \
+		FROM edda_catalog.source_system_coverage c \
+		JOIN edda_catalog.system_catalog s ON s.id=c.system_id \
+		JOIN edda_catalog.source_artifact a USING(artifact_key) \
+		LEFT JOIN edda_catalog.source_projection_activation p ON p.provider=a.provider \
+		AND p.source_snapshot_key=a.source_snapshot_key \
+		AND p.system_id=c.system_id \
+		AND p.family=CASE WHEN c.tier='system_coordinates' THEN 'system' ELSE 'body' END \
+		WHERE s.system_address=($1::text)::numeric \
+		ORDER BY a.provider,c.artifact_key,c.tier LIMIT $2",
+	)
+	.bind(address.to_string())
+	.bind(i64::from(limit) + 1)
+	.fetch_all(&mut *tx)
+	.await?;
 	let truncated = rows.len() > limit as usize;
 	let entries=rows.into_iter().take(limit as usize).map(|r|json!({
         "artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"snapshot":r.get::<String,_>("source_sha256"),
-        "scope":{"kind":"explicit_system","system_address":address},"tier":r.get::<String,_>("tier"),"status":r.get::<String,_>("status"),
+        "scope":{
+        	"kind":"explicit_system",
+        	"system_address":address
+        },"tier":r.get::<String,_>("tier"),"status":r.get::<String,_>("status"),
         "fields":r.get::<Value,_>("fields"),"reasons":r.get::<Value,_>("reasons"),"selection_policy":r.get::<String,_>("selection_policy"),
         "normalizer_revision":r.get::<i32,_>("normalizer_revision"),"projection_status":r.get::<String,_>("projection_status"),
         "retained_generation":r.get::<i64,_>("retained_generation"),

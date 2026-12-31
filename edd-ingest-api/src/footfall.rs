@@ -224,7 +224,7 @@ mod tests {
 			assert!(
 				!commands
 					.iter()
-					.any(|c| matches!(c,Command::Speak{text,..} if text.contains("footfall")))
+					.any(|c| matches!(c, Command::Speak{text, ..} if text.contains("footfall")))
 			);
 		}
 		assert!(hub.snapshot(StateSnapshot {
@@ -249,7 +249,7 @@ mod tests {
 			.unwrap();
 		let commands = policy.commands(&flush, now + 1).unwrap();
 		assert!(commands.iter().any(
-			|c| matches!(c,Command::Speak{text,..} if text.contains("First-footfall opportunity"))
+			|c| matches!(c, Command::Speak{text, ..} if text.contains("First-footfall opportunity"))
 		));
 		assert_eq!(
 			policy.commands(&flush, now + 1).unwrap(),

@@ -142,7 +142,13 @@ async fn status_is_principal_bound_readonly_and_available_while_admission_is_deg
 	sqlx::query("UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton")
 		.execute(&mut db)
 		.await?;
-	let before: Value = sqlx::query_scalar("SELECT jsonb_build_object('demand',(SELECT jsonb_agg(to_jsonb(d)) FROM edda_cache.demand d),'rate',(SELECT jsonb_agg(to_jsonb(r)) FROM edda_cache.principal_rate r))").fetch_one(&mut db).await?;
+	let before: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_object('demand',(SELECT jsonb_agg(to_jsonb(d)) FROM \
+		edda_cache.demand d),'rate',(SELECT jsonb_agg(to_jsonb(r)) FROM \
+		edda_cache.principal_rate r))",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	let expired = own.status(id).await;
 	ensure!(
 		expired.status == Availability::Available && expired.state == Some(DemandState::Expired)
@@ -162,7 +168,13 @@ async fn status_is_principal_bound_readonly_and_available_while_admission_is_deg
 			"status leaked private operational content"
 		);
 	}
-	let after: Value = sqlx::query_scalar("SELECT jsonb_build_object('demand',(SELECT jsonb_agg(to_jsonb(d)) FROM edda_cache.demand d),'rate',(SELECT jsonb_agg(to_jsonb(r)) FROM edda_cache.principal_rate r))").fetch_one(&mut db).await?;
+	let after: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_object('demand',(SELECT jsonb_agg(to_jsonb(d)) FROM \
+		edda_cache.demand d),'rate',(SELECT jsonb_agg(to_jsonb(r)) FROM \
+		edda_cache.principal_rate r))",
+	)
+	.fetch_one(&mut db)
+	.await?;
 	ensure!(before == after, "status mutated intent or rate state");
 	pool.close().await;
 	Ok(())

@@ -75,16 +75,62 @@ impl DashboardDatabase {
 		sqlx::query("SET LOCAL statement_timeout='5000ms'")
 			.execute(&mut *tx)
 			.await?;
-		let database:Value=sqlx::query_scalar("SELECT jsonb_build_object('name',d.datname,'size_bytes',pg_database_size(d.datname),'connections',d.numbackends,'commits',d.xact_commit,'rollbacks',d.xact_rollback,'deadlocks',d.deadlocks,'stats_reset',d.stats_reset,'cache_hit_ratio',CASE WHEN d.blks_hit+d.blks_read>0 THEN d.blks_hit::numeric/(d.blks_hit+d.blks_read) ELSE NULL END,'maintenance_user',current_user) FROM pg_stat_database d WHERE datname=current_database()").fetch_one(&mut *tx).await?;
-		let mut tables:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('schema',s.schemaname,'name',s.relname,'description',obj_description(s.relid,'pg_class'),'table_bytes',pg_table_size(s.relid),'index_bytes',pg_indexes_size(s.relid),'total_bytes',pg_total_relation_size(s.relid),'live_rows_estimate',s.n_live_tup,'dead_rows_estimate',s.n_dead_tup,'last_vacuum',s.last_vacuum,'last_autovacuum',s.last_autovacuum,'last_analyze',s.last_analyze,'last_autoanalyze',s.last_autoanalyze,'inserts_since_stats_reset',s.n_tup_ins,'updates_since_stats_reset',s.n_tup_upd,'deletes_since_stats_reset',s.n_tup_del,'can_maintain',pg_has_role(c.relowner,'USAGE') OR EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname=current_user AND r.rolsuper)) FROM pg_stat_user_tables s JOIN pg_class c ON c.oid=s.relid WHERE s.schemaname IN ('galaxy','edda_galaxy') ORDER BY pg_total_relation_size(s.relid) DESC LIMIT 128").fetch_all(&mut *tx).await?;
-		let mut indexes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('schema',schemaname,'name',indexrelname,'table',relname,'bytes',pg_relation_size(indexrelid),'scans',idx_scan) FROM pg_stat_user_indexes WHERE schemaname IN ('galaxy','edda_galaxy') ORDER BY pg_relation_size(indexrelid) DESC LIMIT 128").fetch_all(&mut *tx).await?;
+		let database: Value = sqlx::query_scalar(
+			"SELECT jsonb_build_object('name',d.datname,'size_bytes',\
+			pg_database_size(d.datname),'connections',d.numbackends,'commits',d.xact_commit,\
+			'rollbacks',d.xact_rollback,'deadlocks',d.deadlocks,'stats_reset',d.stats_reset,\
+			'cache_hit_ratio',CASE WHEN d.blks_hit+d.blks_read>0 THEN \
+			d.blks_hit::numeric/(d.blks_hit+d.blks_read) ELSE NULL END,'maintenance_user',\
+			current_user) FROM pg_stat_database d \
+			WHERE datname=current_database()",
+		)
+		.fetch_one(&mut *tx)
+		.await?;
+		let mut tables: Vec<Value> = sqlx::query_scalar(
+			"SELECT jsonb_build_object('schema',s.schemaname,'name',s.relname,'description',\
+			obj_description(s.relid,'pg_class'),'table_bytes',pg_table_size(s.relid),\
+			'index_bytes',pg_indexes_size(s.relid),'total_bytes',\
+			pg_total_relation_size(s.relid),'live_rows_estimate',s.n_live_tup,\
+			'dead_rows_estimate',s.n_dead_tup,'last_vacuum',s.last_vacuum,'last_autovacuum',\
+			s.last_autovacuum,'last_analyze',s.last_analyze,'last_autoanalyze',\
+			s.last_autoanalyze,'inserts_since_stats_reset',s.n_tup_ins,\
+			'updates_since_stats_reset',s.n_tup_upd,'deletes_since_stats_reset',s.n_tup_del,\
+			'can_maintain',pg_has_role(c.relowner,'USAGE') OR EXISTS(SELECT 1 FROM pg_roles \
+			r WHERE r.rolname=current_user AND r.rolsuper)) \
+			FROM pg_stat_user_tables s JOIN pg_class c ON c.oid=s.relid \
+			WHERE s.schemaname IN ('galaxy','edda_galaxy') \
+			ORDER BY pg_total_relation_size(s.relid) DESC LIMIT 128",
+		)
+		.fetch_all(&mut *tx)
+		.await?;
+		let mut indexes: Vec<Value> = sqlx::query_scalar(
+			"SELECT jsonb_build_object('schema',schemaname,'name',indexrelname,'table',\
+			relname,'bytes',pg_relation_size(indexrelid),'scans',idx_scan) \
+			FROM pg_stat_user_indexes \
+			WHERE schemaname IN ('galaxy','edda_galaxy') \
+			ORDER BY pg_relation_size(indexrelid) DESC LIMIT 128",
+		)
+		.fetch_all(&mut *tx)
+		.await?;
 		describe(&mut tables);
 		describe(&mut indexes);
-		let activity:Value=sqlx::query_scalar("SELECT jsonb_build_object('active',count(*) FILTER(WHERE state='active'),'idle_in_transaction',count(*) FILTER(WHERE state LIKE 'idle in transaction%'),'waiting',count(*) FILTER(WHERE wait_event_type='Lock'),'autovacuum',count(*) FILTER(WHERE backend_type='autovacuum worker'),'longest_transaction_seconds',max(extract(epoch from clock_timestamp()-xact_start))) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()").fetch_one(&mut *tx).await?;
+		let activity: Value = sqlx::query_scalar(
+			"SELECT jsonb_build_object('active',count(*) FILTER(WHERE state='active'),\
+			'idle_in_transaction',count(*) FILTER(WHERE state LIKE 'idle in transaction%'),\
+			'waiting',count(*) FILTER(WHERE wait_event_type='Lock'),'autovacuum',count(*) \
+			FILTER(WHERE backend_type='autovacuum worker'),'longest_transaction_seconds',\
+			max(extract(epoch from clock_timestamp()-xact_start))) \
+			FROM pg_stat_activity WHERE datname=current_database() \
+			AND pid<>pg_backend_pid()",
+		)
+		.fetch_one(&mut *tx)
+		.await?;
 		tx.commit().await?;
 		Ok(
 			json!({"status":"available","sampled_at_unix":crate::now(),"database":database,"tables":tables,"indexes":indexes,"activity":activity,
-		"accounting":"Table bytes include TOAST; indexes are added once. Database size excludes source files, raw queue, WAL and backups. Row/dead-row counts are PostgreSQL estimates; dead rows are not a bloat measurement."}),
+		"accounting":"Table bytes include TOAST; indexes are added once. Database size excludes source \
+		files, raw queue, WAL and backups. Row/dead-row counts are PostgreSQL estimates; \
+		dead rows are not a bloat measurement."}),
 		)
 	}
 

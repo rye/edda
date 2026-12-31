@@ -113,7 +113,8 @@ impl Database {
 			.map_err(unavailable)?
 			.ok_or(Failure::CollectorRefused)?;
 		let owner: Option<Uuid> = sqlx::query_scalar(
-			"SELECT approved_by FROM edd_account.collector WHERE installation = $1 FOR UPDATE",
+			"SELECT approved_by FROM edd_account.collector \
+			WHERE installation = $1 FOR UPDATE",
 		)
 		.bind(collector.installation)
 		.fetch_optional(&mut *tx)

@@ -125,17 +125,35 @@ pub async fn freeze_scan_selection(db: &mut PgConnection) -> Result<FrozenScanSe
 		.execute(&mut *tx)
 		.await?;
 	let (policy, policy_revision) = read_policy(&mut tx).await?;
-	let row=sqlx::query("SELECT projection,revision,pending_generation IS NOT NULL AS pending FROM edda_cache.interest WHERE commander_id=$1").bind(policy.commander_id.as_str()).fetch_optional(&mut *tx).await?.context("confirmed interest unavailable for broad scan")?;
+	let row = sqlx::query(
+		"SELECT projection,revision,pending_generation IS NOT NULL AS pending \
+		FROM edda_cache.interest WHERE commander_id=$1",
+	)
+	.bind(policy.commander_id.as_str())
+	.fetch_optional(&mut *tx)
+	.await?
+	.context("confirmed interest unavailable for broad scan")?;
 	ensure!(
 		!row.get::<bool, _>("pending"),
 		"interest generation reconciliation required before freezing scan"
 	);
-	let pins:Vec<String>=sqlx::query_scalar("SELECT s.system_address::text FROM edda_cache.pin p JOIN edda_catalog.system_catalog s ON s.id=p.system_id ORDER BY s.system_address LIMIT 4097").fetch_all(&mut *tx).await?;
+	let pins: Vec<String> = sqlx::query_scalar(
+		"SELECT s.system_address::text FROM edda_cache.pin p \
+		JOIN edda_catalog.system_catalog s ON s.id=p.system_id \
+		ORDER BY s.system_address LIMIT 4097",
+	)
+	.fetch_all(&mut *tx)
+	.await?;
 	ensure!(
 		pins.len() <= policy.max_pins as usize,
 		"scan pin snapshot exceeds configured bound"
 	);
-	let demands:Vec<Value>=sqlx::query_scalar("SELECT request FROM edda_cache.demand WHERE state='active' AND expires_at>clock_timestamp() ORDER BY id LIMIT 257").fetch_all(&mut *tx).await?;
+	let demands: Vec<Value> = sqlx::query_scalar(
+		"SELECT request FROM edda_cache.demand WHERE state='active' \
+		AND expires_at>clock_timestamp() ORDER BY id LIMIT 257",
+	)
+	.fetch_all(&mut *tx)
+	.await?;
 	ensure!(
 		demands.len() <= 256,
 		"scan demand snapshot exceeds configured bound"

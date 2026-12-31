@@ -20,16 +20,16 @@ pub(crate) const CELL: f64 = 32.0;
 /// About how many cells one statement may read.
 const MOST_CELLS: f64 = 20_000.0;
 
-/// Where to search, and how much to answer.
+/// Where to search, and how many rows to answer with.
 ///
-/// Construct bounds with [`Near::new`], or deserialize the same three fields.
-/// Invalid external bounds are refused before the search runs. The trade
-/// implementation can widen an internal candidate walk, not the caller's limit.
+/// [`Around::near`](crate::Around::near) makes one from a request. A value that was made
+/// with [`Near::new`] is within the bounds that the searches accept.
 ///
 /// ```
 /// use edd_galaxy_search::Near;
 /// let nearby = Near::new([0.0; 3], 100.0, 20)?;
 /// assert_eq!(nearby.limit(), 20);
+/// assert!(Near::new([0.0; 3], 100.0, 101).is_err());
 /// # Ok::<(), anyhow::Error>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -56,11 +56,14 @@ pub(crate) struct Shell {
 }
 
 impl Near {
-	/// Construct checked, resolved bounds for a public search.
+	/// An area around a point, checked.
+	///
+	/// `center` is in light-years from Sol as `[x, y, z]`.
 	///
 	/// # Errors
-	/// Returns [`Refused`] for nonfinite or out-of-galaxy coordinates, radii outside
-	/// 0–100000 light-years, or result limits outside 1–100.
+	/// Returns [`Refused`] if a coordinate is not a number or is outside of -100,000 to
+	/// 100,000, if the radius is not 0 to 100,000 light-years, or if the
+	/// limit is not 1 to 100.
 	pub fn new(center: [f64; 3], radius_ly: f64, limit: usize) -> Result<Self, Refused> {
 		let near = Self {
 			center,
@@ -71,19 +74,19 @@ impl Near {
 		Ok(near)
 	}
 
-	/// The resolved position in light-years from Sol.
+	/// The position to search around, in light-years from Sol as `[x, y, z]`.
 	#[must_use]
 	pub const fn center(&self) -> [f64; 3] {
 		self.center
 	}
 
-	/// The maximum search radius in light-years.
+	/// How far to look, in light-years.
 	#[must_use]
 	pub const fn radius_ly(&self) -> f64 {
 		self.radius_ly
 	}
 
-	/// The maximum number of results.
+	/// The most rows in the answer.
 	#[must_use]
 	pub const fn limit(&self) -> usize {
 		self.limit
@@ -94,18 +97,18 @@ impl Near {
 		Ok(i64::try_from(self.limit)?)
 	}
 
-	/// Construct bounds with the same center and limit, and a checked radius.
+	/// The same area with another radius in light-years.
 	///
 	/// # Errors
-	/// Returns [`Refused`] if the new radius is outside the public bounds.
+	/// Returns [`Refused`] if the radius is outside the bounds of [`Near::new`].
 	pub fn with_radius(self, radius_ly: f64) -> Result<Self, Refused> {
 		Self::new(self.center, radius_ly, self.limit)
 	}
 
-	/// Construct bounds with the same center and radius, and a checked limit.
+	/// The same area with another limit.
 	///
 	/// # Errors
-	/// Returns [`Refused`] if the new limit is outside the public bounds.
+	/// Returns [`Refused`] if the limit is outside the bounds of [`Near::new`].
 	pub fn with_limit(self, limit: usize) -> Result<Self, Refused> {
 		Self::new(self.center, self.radius_ly, limit)
 	}

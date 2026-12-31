@@ -21,17 +21,19 @@ use std::{
 	time::{Duration, Instant},
 };
 
+/// A raw material that the surface of a body must have.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MaterialFilter {
 	/// A raw material, for example polonium.
 	pub name: String,
-	/// Least share of the surface in percent.
+	/// Least share of the surface in percent, 0 if left out.
 	#[serde(default)]
 	pub min_percent: f32,
 }
 
+/// Signals, a genus of organisms or hotspots that a body or its rings must have.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -39,7 +41,8 @@ pub struct SignalFilter {
 	/// A kind of surface signal such as biological or geological, a genus such as
 	/// stratum, or a mineral with a hotspot in a ring such as platinum.
 	pub name: String,
-	/// Fewest signals of it. A genus has no count, so leave this out for one.
+	/// Fewest signals of it: on the surface, or hotspots in one single ring. A genus has
+	/// no count, so leave this out for one.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub min_count: Option<i16>,
 	/// For a genus: also bodies with biological signals whose genera nobody has
@@ -48,6 +51,7 @@ pub struct SignalFilter {
 	pub include_unconfirmed: bool,
 }
 
+/// Which bodies come first in the answer. Equal ones come nearest first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -55,9 +59,10 @@ pub enum Order {
 	/// Nearest first.
 	#[default]
 	Distance,
-	/// The most of the first material first.
+	/// The most of the first of `materials` first. The filter must name one.
 	Material,
-	/// The most of the first signal first.
+	/// The most of the first of `signals` first, on the surface and in all rings
+	/// together. The filter must name one.
 	Signal,
 	/// The highest gravity first.
 	Gravity,
@@ -74,6 +79,7 @@ pub struct BodySearch {
 	/// Any of these classes, for example `earthlike_world`, `water_world`,
 	/// `rocky_body` or `neutron_star`.
 	pub classes: Vec<String>,
+	/// Whether ships can land on it. If left out, both kinds and unknown ones match.
 	pub landable: Option<bool>,
 	/// Any of these atmospheres, for example none or `thin_ammonia`.
 	pub atmospheres: Vec<String>,
@@ -83,13 +89,21 @@ pub struct BodySearch {
 	pub volcanic: Option<bool>,
 	/// Any of these states, for example terraformable.
 	pub terraforming: Vec<String>,
+	/// Lowest surface gravity in g, where Earth has 1.
 	pub min_gravity_g: Option<f32>,
+	/// Highest surface gravity in g, where Earth has 1.
 	pub max_gravity_g: Option<f32>,
+	/// Lowest surface temperature in kelvin.
 	pub min_temperature_k: Option<f32>,
+	/// Highest surface temperature in kelvin.
 	pub max_temperature_k: Option<f32>,
+	/// Lowest mass, in masses of Earth.
 	pub min_mass_earths: Option<f32>,
+	/// Highest mass, in masses of Earth.
 	pub max_mass_earths: Option<f32>,
+	/// Smallest radius in kilometers.
 	pub min_radius_km: Option<f32>,
+	/// Largest radius in kilometers.
 	pub max_radius_km: Option<f32>,
 	/// Farthest from the arrival star in light-seconds.
 	pub max_arrival_ls: Option<f32>,
@@ -102,16 +116,16 @@ pub struct BodySearch {
 	pub ring_classes: Vec<String>,
 	/// Any of these reserve levels, for example pristine.
 	pub reserves: Vec<String>,
-	/// Only landable bodies in uninhabited systems where a scan of the last 180
-	/// days said that nobody had walked on them, no scan has said otherwise, and
-	/// nobody has sampled an organism.
+	/// Only landable bodies in systems without known inhabitants where a scan of the
+	/// last 180 days said that nobody had walked on them, no scan has said otherwise,
+	/// and nobody has reported a sample of an organism.
 	pub no_footfall: bool,
 	/// Least estimated credits for scanning and mapping the body, if others have
 	/// already done both. Bodies for 300,000 or less have no estimate, so 0 finds
 	/// all that have one.
 	pub min_value_cr: Option<i32>,
-	/// What the search asks for was reported within so many hours: the footfall
-	/// with `no_footfall`, the signals with `signals`, and otherwise the scan.
+	/// Reported within so many hours: what is known about the footfall with
+	/// `no_footfall`, the signals with `signals`, both with both, and otherwise the scan.
 	pub max_age_hours: Option<i32>,
 	/// Nearest first if left out.
 	pub order: Order,
@@ -126,12 +140,14 @@ pub struct BodySearch {
 const NO_ANALYSES: &str =
 	"hide_completed needs this commander's analyses of organisms, which only a bodies search reads";
 
-/// A body filter ready for execution, after resolving the optional personal completion
-/// filter.
+/// A body filter that [`find_bodies`] accepts, made from a [`BodySearch`].
 ///
-/// Construct it from [`BodySearch`] before acquiring a database connection. The wire
-/// request contains no evidence; this execution type has no serialization or
-/// deserialization implementation.
+/// A [`BodySearch`] can ask to leave out bodies that the commander finished
+/// ([`BodySearch::hide_completed`]). That needs the commander's own analyses of
+/// organisms, which are not in the catalog. This type makes sure that they were passed
+/// in: use [`ResolvedBodySearch::include_all`] for a request without that wish, and
+/// [`ResolvedBodySearch::exclude_analyzed`] for one with it. Making one does not use the
+/// database.
 ///
 /// ```
 /// use edd_galaxy_search::{AnalyzedGenera, BodySearch, ResolvedBodySearch};
@@ -141,24 +157,22 @@ const NO_ANALYSES: &str =
 /// assert!(plain.analyses().is_none());
 ///
 /// let private = BodySearch { hide_completed: true, ..BodySearch::default() };
-/// // A missing journal cannot become a search that silently includes all bodies.
+/// // Without the analyses, the search would silently show finished bodies.
 /// assert!(ResolvedBodySearch::include_all(&private).is_err());
-/// // A successfully read but empty analysis set is still valid evidence.
+/// // A journal without any analysis is fine.
 /// let resolved = ResolvedBodySearch::exclude_analyzed(&private, Arc::new(AnalyzedGenera::default()))?;
 /// assert!(resolved.analyses().is_some());
 /// # Ok::<(), anyhow::Error>(())
 /// ```
 ///
-/// The resolved value is what [`find_bodies`] accepts. It cannot be created
-/// for exclusion without analysis evidence:
+/// It cannot be made for hiding bodies without the analyses:
 ///
 /// ```compile_fail
 /// use edd_galaxy_search::{BodySearch, ResolvedBodySearch};
-/// // Excluding analyzed bodies requires the commander's actual analysis set.
 /// let _ = ResolvedBodySearch::exclude_analyzed(&BodySearch::default());
 /// ```
 ///
-/// A wire request cannot be passed directly into the search:
+/// The search does not accept the request itself:
 ///
 /// ```compile_fail
 /// use edd_galaxy_search::{BodySearch, Near, find_bodies};
@@ -194,11 +208,12 @@ impl std::fmt::Debug for ResolvedBodySearch {
 }
 
 impl ResolvedBodySearch {
-	/// Resolve a request that does not hide completed bodies.
+	/// Accepts a request that does not ask to leave out finished bodies.
+	///
+	/// Use it for searches that cannot read a commander's journal.
 	///
 	/// # Errors
-	/// Refuses a request for exclusion when no trusted analysis evidence is
-	/// available. Use this constructor for searches that cannot read a journal.
+	/// Refuses a request with [`BodySearch::hide_completed`].
 	pub fn include_all(filter: &BodySearch) -> Result<Self, Refused> {
 		refuse_unless!(!filter.hide_completed, "{NO_ANALYSES}");
 		Ok(Self {
@@ -207,11 +222,14 @@ impl ResolvedBodySearch {
 		})
 	}
 
-	/// Resolve a request to exclude completed bodies using trusted analysis
-	/// evidence from the selected commander. An empty analysis set is valid.
+	/// Accepts a request to leave out finished bodies, with the analyses of the
+	/// commander.
+	///
+	/// `analyses` can be empty, which means that the commander analyzed nothing yet. They
+	/// are private, so take them from the commander's own journal and not from a request.
 	///
 	/// # Errors
-	/// Refuses evidence when the request did not ask for exclusion.
+	/// Refuses a request without [`BodySearch::hide_completed`].
 	pub fn exclude_analyzed(
 		filter: &BodySearch,
 		analyses: Arc<AnalyzedGenera>,
@@ -226,8 +244,10 @@ impl ResolvedBodySearch {
 		})
 	}
 
-	/// The evidence used for exclusion, if requested. Callers may report its
-	/// coverage, but must not serialize or log the private body/genus set.
+	/// The analyses that decide which bodies are left out, or `None` if all are included.
+	///
+	/// A caller may report how much of the journal they cover. The bodies and genera in
+	/// them are private, so do not send or log them.
 	#[must_use]
 	pub fn analyses(&self) -> Option<&AnalyzedGenera> {
 		match &self.completion {
@@ -237,11 +257,32 @@ impl ResolvedBodySearch {
 	}
 }
 
-/// Finds bodies near a point.
+/// Finds stars, planets and moons near a point.
+///
+/// Each row of the answer is one body, and null is what nobody reported:
+///
+/// - `system` with `address`, `name` and `position_ly`, then `distance_ly`, `body_id` and
+///   `name`
+/// - `class`, `landable`, `arrival_ls`, `gravity_g`, `temperature_k`, `radius_km`,
+///   `atmosphere`, `pressure_atm`, `volcanism`, `terraforming` and `reserve`
+/// - `value_cr`: the estimated credits for scanning and mapping it, see
+///   [`BodySearch::min_value_cr`]
+/// - `materials_percent`: an object with the share of each material of the surface
+/// - `rings`: `ordinal`, `name`, `class`, `mass_mt`, `inner_radius_km`, `outer_radius_km`
+///   and `signals_at`. The `ordinal` is 1 for the A ring and 101 for the A belt. `name` is
+///   null if it is just the name of the body with that letter.
+/// - `signals`: `name`, `count`, which is null for a genus, and `ring`, the `ordinal` of
+///   the ring or null for the surface
+/// - `claims`: `discovered`, `mapped` and `footfall` say whether a scan found that
+///   somebody had already done it. `observed_at` is the time of the newest such scan.
+/// - `scanned_at`, `signals_at` and `genera_at`: when each group of facts was reported
+///
+/// Bodies that are only known because others orbit them are left out, and so are
+/// barycenters.
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, for example for an
+/// unknown name, and [`SearchError::Execution`] if the database fails.
 pub async fn find_bodies(
 	db: &mut PgConnection,
 	search: &ResolvedBodySearch,
@@ -251,14 +292,15 @@ pub async fn find_bodies(
 	find_bodies_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
-/// Like [`find_bodies`], with caller-owned [`crate::Execution`] continuation state.
+/// Like [`find_bodies`], and it can go on where an earlier search ended.
 ///
-/// A resumed execution skips alternative search strategies already attempted. The caller
-/// may retrieve a checkpoint after a successful partial answer.
+/// [`Checkpoint`](crate::Checkpoint) explains how. The filter and the area must be those
+/// of the search that the checkpoint is from.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] for another search's checkpoint or if the database fails.
+/// [`SearchError::Execution`] if the checkpoint is from another area or the database
+/// fails.
 pub async fn find_bodies_with_execution(
 	db: &mut PgConnection,
 	search: &ResolvedBodySearch,
@@ -813,11 +855,20 @@ impl Signal {
 	}
 }
 
-/// Return a bounded set of public leads and contradictions for one visit.
-/// The private journal supplies the additional zero-population requirement.
+/// Reads what players reported about footfalls on the bodies of a system.
+///
+/// Each entry is the ID of a body and whether it may still be without one:
+///
+/// - `true`: a scan of the last 180 days said that nobody had walked on this landable
+///   body, no report says otherwise, and the system has no known inhabitants.
+/// - `false`: a report says that somebody walked there or sampled an organism.
+///
+/// Any other body is missing. The entries are in no order, and there are at most 512. The
+/// catalog can lack the population of a system. To be sure that nobody lives there, look
+/// in the commander's own journal.
 ///
 /// # Errors
-/// Returns the database error when the reports cannot be read.
+/// Returns an error if the database fails.
 pub async fn footfall_reports(
 	db: &mut PgConnection,
 	address: edd_galaxy_model::address::SystemAddress,

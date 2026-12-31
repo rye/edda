@@ -41,21 +41,29 @@ pub(crate) const LARGEST_PAD: &str = "CASE WHEN t.large_pads IS NULL
 	WHEN t.large_pads > 0 THEN 3 WHEN t.medium_pads > 0 THEN 2 WHEN t.small_pads > 0 THEN 1 END";
 
 // The numbers are those of `LARGEST_PAD`. A doc comment would get into the schema.
+/// The size of a landing pad. A larger pad also takes smaller ships.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Pad {
+	/// For small ships.
 	Small = 1,
+	/// For medium and small ships.
 	Medium = 2,
+	/// For ships of any size.
 	Large = 3,
 }
 
+/// What a material trader exchanges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Trader {
+	/// Raw materials.
 	Raw,
+	/// Manufactured materials.
 	Manufactured,
+	/// Encoded data.
 	Encoded,
 }
 
@@ -113,7 +121,8 @@ pub struct StationSearch {
 	/// broker is stale. Without it reports do not age: a station's broker does
 	/// not change kind by itself. `max_age_hours` does not apply to reports.
 	pub max_broker_evidence_age_hours: Option<i32>,
-	/// Reports of brokers that the server adds. A request cannot give them.
+	/// Reports of brokers that the server adds. A request cannot give them. Without them, a
+	/// search with a `technology_broker_type` is refused.
 	#[serde(skip)]
 	#[cfg_attr(feature = "schemars", schemars(skip))]
 	pub broker_reports: Option<Arc<BrokerReports>>,
@@ -156,10 +165,14 @@ impl StationSearch {
 
 /// Finds the nearest stations.
 ///
+/// Settlements and construction sites count as stations too. Fleet and squadron carriers
+/// count only if the filter asks for them, by [`StationSearch::include_carriers`], by a
+/// type or by a name.
+///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails or a returned row does not have
-/// the expected fields.
+/// [`SearchError::Execution`] if the database fails or a returned row does not have the
+/// expected fields.
 pub async fn find_stations(
 	db: &mut PgConnection,
 	search: &StationSearch,
@@ -169,15 +182,16 @@ pub async fn find_stations(
 	find_stations_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
-/// Like [`find_stations`], with caller-owned [`crate::Execution`] continuation state.
+/// Like [`find_stations`], and it can go on where an earlier search ended.
 ///
-/// A resumed execution skips alternative search strategies already attempted. The caller
-/// may retrieve a checkpoint after a successful partial answer.
+/// [`Checkpoint`](crate::Checkpoint) explains how. The filter and the area must be those
+/// of the search that the checkpoint is from.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] for another search's checkpoint, if the database fails, or if
-/// a returned row does not have the expected fields.
+/// [`SearchError::Execution`] if the checkpoint is from another area, if the database
+/// fails, or if a returned row does not have the expected fields. It does not notice
+/// another filter.
 pub async fn find_stations_with_execution(
 	db: &mut PgConnection,
 	search: &StationSearch,
@@ -714,7 +728,9 @@ mod tests {
 		let text = schema.to_string();
 		assert!(text.contains("technology_broker_type"), "{text}");
 		assert!(!text.contains("broker_reports"), "{text}");
-		let kinds = schema["$defs"]["BrokerType"]["enum"].clone();
-		assert_eq!(kinds, json!(["guardian", "human"]), "{schema}");
+		let kinds = &schema["$defs"]["BrokerType"]["oneOf"];
+		assert_eq!(kinds[0]["const"], "guardian", "{schema}");
+		assert_eq!(kinds[1]["const"], "human", "{schema}");
+		assert_eq!(kinds.as_array().map(Vec::len), Some(2), "{schema}");
 	}
 }

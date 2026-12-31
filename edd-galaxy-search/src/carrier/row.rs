@@ -17,12 +17,13 @@ const SHAPE: Shape = Shape {
 	undecoded: "decode carrier material fields",
 };
 
-/// One material offer. Station facts remain flat in serialized answers;
-/// Rust callers access the named station summary separately.
+/// A fleet carrier that sells or buys the material.
+///
+/// In JSON, the fields of [`CarrierMaterialRow::station`] are beside the others.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct CarrierMaterialRow {
 	#[serde(flatten)]
-	/// Station facts associated with this offer.
+	/// What is known about the carrier, as about any station.
 	pub station: StationFacts,
 	/// Distance from the search center, rounded to hundredths of light-years.
 	pub distance_ly: Measurement,
@@ -34,20 +35,20 @@ pub struct CarrierMaterialRow {
 	pub quantity: i32,
 	/// When the carrier's bar list was reported.
 	pub materials_at: ObservationTime,
-	/// When its location was reported; the query uses `updated_at` when the
-	/// placement observation is not stored separately.
+	/// When the carrier was last seen in its system.
 	pub placed_at: ObservationTime,
 }
 
-/// The typed answer to a carrier-material search. A partial answer is not a
-/// confirmed negative, even if it contains no rows.
+/// The answer of [`find_carrier_materials`](crate::find_carrier_materials).
+///
+/// [`Found`] explains what an answer means that is not complete.
 #[derive(Clone, Debug, Serialize)]
 pub struct CarrierMaterialFound {
 	/// Offers in the requested order, up to the requested result limit.
 	pub rows: Vec<CarrierMaterialRow>,
 	/// Whether the rows are all or the best of those within the radius.
 	pub search_complete: bool,
-	/// Nothing is missing that is nearer than this distance in light-years.
+	/// How far from the center everything was looked at, in light-years.
 	pub searched_radius_ly: f64,
 }
 

@@ -2,11 +2,15 @@
 use anyhow::Result;
 use sqlx::{Connection, PgConnection};
 
-/// Days for which every change stays.
+/// The usual number of days for which [`thin_history`] keeps every change.
 pub const DAYS_KEPT: i32 = 30;
 const TASK: &str = "thin history";
 
 /// Thins the history of the days that ended more than `kept` days ago.
+///
+/// `kept` is usually [`DAYS_KEPT`], and less than 1 counts as 1. It thins the histories of
+/// prices and influence, not that of population. There is new work once a day, and other
+/// calls do nothing. It can run while a [`Writer`](crate::Writer) merges.
 ///
 /// It skips the days that are already done. Of each remaining day it keeps the last
 /// change, which is the value that the next day starts with. Days are in UTC. Returns how

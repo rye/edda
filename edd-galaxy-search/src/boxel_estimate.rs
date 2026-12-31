@@ -53,10 +53,12 @@ pub struct EstimateSearch {
 	pub size_class: char,
 }
 
-/// The boxels of a request, from low to high x, then y, then z.
+/// The answer of [`estimate_missing`]: an estimate for each boxel, and their sums.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Estimates {
+	/// The boxels of the request, from low to high x, then y, then z.
 	pub boxels: Vec<BoxelEstimate>,
+	/// Sums over these boxels.
 	pub totals: Totals,
 	/// Which version of the calculation this is. The same version gives the same
 	/// numbers for the same records.
@@ -65,6 +67,7 @@ pub struct Estimates {
 	pub read_at: Option<DateTime<Utc>>,
 	/// The newest report among the systems that were read, neighbors included.
 	pub newest_report_at: Option<DateTime<Utc>>,
+	/// A fixed text for whoever reads the answer. It says what an estimate means.
 	pub note: &'static str,
 }
 
@@ -73,12 +76,18 @@ pub struct Estimates {
 pub struct Totals {
 	/// Boxels with an estimate. The sums of expected systems are about these alone.
 	pub estimated: u64,
+	/// Boxels that were read, but where the records do not say enough.
 	pub insufficient: u64,
+	/// Boxels that were not read, because the time was up.
 	pub unavailable: u64,
+	/// Known systems in every boxel that was read, also in those without an estimate.
 	pub known_systems: u64,
-	/// In every boxel that was read, also those without an estimate.
+	/// Numbers below the highest known one of their boxel without a known system. Every
+	/// boxel that was read counts, also those without an estimate.
 	pub numbered_gaps: u64,
+	/// Sum of the means of [`Estimate::beyond_numbers`].
 	pub expected_beyond_numbers: f64,
+	/// Sum of the means of [`Estimate::additional`].
 	pub expected_additional: f64,
 }
 
@@ -88,7 +97,9 @@ pub struct BoxelEstimate {
 	/// The address that number zero of the boxel has or would have, as a decimal
 	/// string. It identifies the boxel among all classes.
 	pub first_address: String,
+	/// The letter in the names of its systems, which also gives its edge.
 	pub size_class: char,
+	/// The whole boxel, also where the bounds of the request cut through it.
 	pub bounds: Bounds,
 	/// `None` if the records were not read. Zero means that they have no system.
 	pub known_systems: Option<u64>,
@@ -96,6 +107,8 @@ pub struct BoxelEstimate {
 	pub highest_number: Option<u64>,
 	/// Numbers below the highest without a known system.
 	pub numbered_gaps: Option<u64>,
+	/// The estimate, or why there is none. In JSON its fields are beside the others, and
+	/// `state` tells which it is.
 	#[serde(flatten)]
 	pub outcome: Outcome,
 }
@@ -110,8 +123,9 @@ const NOTE: &str = "Estimates from the numbering and density of reported systems
 /// If the records cannot be read in the time, every boxel is [`Outcome::Unavailable`].
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense or is too large,
-/// and [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the size class is not `a` to `h`, or if the bounds
+/// are empty, outside the galaxy or too large, and [`SearchError::Execution`] if the
+/// database fails.
 pub async fn estimate_missing(
 	db: &mut PgConnection,
 	request: &EstimateSearch,

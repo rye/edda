@@ -1,8 +1,79 @@
-//! Stores reports about the galaxy in the `galaxy` schema of PostgreSQL.
+//! Creates and fills the PostgreSQL schema `galaxy`, the public catalog of the galaxy.
 //!
-//! docs/design/GALAXY-STORAGE.md describes the tables. [`Writer`] merges reports
-//! from any source and in any order. [`load()`] fills an empty store many times
-//! faster.
+//! The catalog has what players reported about systems, bodies, stations and markets of
+//! the game. `edd-galaxy-model` reads the reports from a dump or a message, and this
+//! crate stores them. The searches in the catalog are in `edd-galaxy-search`.
+//!
+//! # Setting up a store
+//!
+//! There are two ways:
+//!
+//! - **Empty, then live reports:** [`install`] creates what is missing of the schema with
+//!   its indexes. The store can take reports right after it.
+//! - **From a dump of the whole galaxy:** this is many times faster than merging the
+//!   dump. Call [`create_tables`], then [`load()`], then [`finish_load`], which builds
+//!   the indexes. All three can be called again after an interruption, the second one
+//!   with the same dump.
+//!
+//! [`is_ready`] says whether a store can take reports.
+//!
+//! # After an update of the program
+//!
+//! Call [`install`] once, also for a store that came from a dump. It applies the changes
+//! that the new version needs, adds the new terms of the model and builds the indexes that
+//! are missing. Then call [`fill_values`]. It has something to do only if the formula for
+//! the credits changed, or if the store is older than these values.
+//!
+//! A load has to be finished by the version that began it. [`finish_load`] refuses tables
+//! that lack a change.
+//!
+//! # Merging reports
+//!
+//! A [`Writer`] merges reports into a store that is ready. They may come from any source,
+//! in any order and more than once. Groups of facts have times of their own, and an older
+//! report does not replace newer facts.
+//!
+//! - [`Writer::lines`] takes records of a dump or messages as text. [`Writer::each`] also
+//!   says what became of each, and [`Writer::each_measured`] what they added.
+//! - [`Writer::messages`] and [`Writer::reports`] take what somebody has read already.
+//! - [`Writer::compare`] merges nothing. It says what the reports know and the store does
+//!   not.
+//!
+//! One writer merges at a time in a database. Others wait for it.
+//!
+//! A message can be about a system or station that the store does not have yet. The
+//! methods that take text hold such a message for up to 7 days, and merge it once the
+//! place is stored. If more than 100,000 are held, the oldest ones are deleted.
+//!
+//! ```no_run
+//! use edd_galaxy_model::eddn;
+//! use edd_galaxy_store::{Outcome, Writer, install};
+//! use sqlx::{Connection, PgConnection};
+//!
+//! # async fn merge(url: &str, lines: &[Vec<u8>]) -> anyhow::Result<()> {
+//! let mut db = PgConnection::connect(url).await?;
+//! install(&mut db).await?;
+//! let mut writer = Writer::new(db).await?;
+//! let (written, outcomes) = writer.each(lines, eddn::read).await?;
+//! let unreadable = outcomes.iter().filter(|one| matches!(one, Outcome::Unreadable(_)));
+//! println!("{} reports merged, {} lines unreadable", written.reports, unreadable.count());
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Upkeep
+//!
+//! The store keeps the changes of population, influence and prices. [`thin_history`]
+//! deletes most of the old ones of influence and prices.
+//!
+//! [`run_cli`] offers these steps on a command line. The module [`baseline`] is for a
+//! program that loads a dump in a way that can be verified afterwards.
+//!
+//! [`finish_load`] and [`fill_values`] print their progress to standard error. The loads
+//! and the writers print each record there that they cannot read or store.
+//!
+//! This crate does not download anything. `docs/design/GALAXY-STORAGE.md` in the
+//! repository describes the tables and the rules of the merge.
 pub mod baseline;
 mod cli;
 mod contribution;
@@ -31,7 +102,7 @@ pub use thin::{DAYS_KEPT, thin_history};
 pub use values::fill_values;
 pub use writer::{Difference, Outcome, Writer, Written};
 
-/// The tables that reports are written to.
+/// The names of the tables that reports are written to, without the schema.
 pub fn tables() -> impl Iterator<Item = &'static str> {
 	rows::Table::ALL
 		.into_iter()

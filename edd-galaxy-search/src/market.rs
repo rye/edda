@@ -15,16 +15,19 @@ use std::{collections::HashMap, time::Duration};
 pub(crate) mod row;
 pub use row::{MarketFound, MarketRow};
 
-/// What the pilot does.
+/// What the player wants to do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
+	/// Buy, so find who sells.
 	#[default]
 	Buy,
+	/// Sell, so find who buys.
 	Sell,
 }
 
+/// Which offers come first in the answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -36,14 +39,14 @@ pub enum Order {
 	Distance,
 }
 
+/// What to buy or sell, and at what kind of station. Give either `commodity` or `rare`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct MarketSearch {
-	/// A name or the game's symbol, for example platinum. It can be left out with
-	/// `rare`.
+	/// A name or the game's symbol, for example platinum. Leave it out with `rare`.
 	pub commodity: Option<String>,
-	/// Any of the rare goods that only a few stations sell.
+	/// Any of the rare goods that only a few stations sell, instead of one `commodity`.
 	pub rare: bool,
 	/// What the player does. `buy`, if left out, finds stations that sell the
 	/// commodity, and `sell` finds stations that want it.
@@ -58,6 +61,7 @@ pub struct MarketSearch {
 	/// The best price first if left out: the lowest when buying, the highest when
 	/// selling.
 	pub order: Order,
+	/// What the station must be like.
 	pub station: StationSearch,
 }
 
@@ -65,12 +69,15 @@ pub struct MarketSearch {
 /// moved since may trade something else by now.
 const IN_PLACE: &str = " AND coalesce(t.market_system = t.system_address, true)";
 
-/// Finds stations that sell or buy a commodity.
+/// Finds stations that sell or buy a commodity. [`MarketRow`] says what a row has.
+///
+/// A market counts only in the system where it was reported. A carrier that has moved
+/// since is left out until somebody reports its market again.
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails or a returned row does not have
-/// the expected fields.
+/// Returns [`SearchError::Refused`] if the request makes no sense, for example for an
+/// unknown commodity, and [`SearchError::Execution`] if the database fails or a row does
+/// not have the expected fields.
 pub async fn find_markets(
 	db: &mut PgConnection,
 	search: &MarketSearch,
@@ -80,15 +87,15 @@ pub async fn find_markets(
 	find_markets_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
-/// Like [`find_markets`], with caller-owned [`crate::Execution`] continuation state.
+/// Like [`find_markets`], and it can go on where an earlier search ended.
 ///
-/// A resumed execution skips alternative search strategies already attempted. The caller
-/// may retrieve a checkpoint after a successful partial answer.
+/// [`Checkpoint`](crate::Checkpoint) explains how. The filter and the area must be those
+/// of the search that the checkpoint is from.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] for another search's checkpoint, if the database fails, or if
-/// a returned row does not have the expected fields.
+/// [`SearchError::Execution`] if the checkpoint is from another area, if the database
+/// fails, or if a row does not have the expected fields.
 pub async fn find_markets_with_execution(
 	db: &mut PgConnection,
 	search: &MarketSearch,
@@ -218,17 +225,20 @@ async fn select(
 	Ok((found, filter))
 }
 
-/// What a pilot wants from a route between two stations and back.
+/// What a pilot wants from a trade route between two stations and back.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct TradeSearch {
-	/// Farthest distance between the two stations in light-years.
+	/// Farthest distance between the two stations in light-years, 0 to 500, 40 if left
+	/// out.
 	pub max_hop_ly: f32,
-	/// Tons that the ship carries. A station must supply and demand as much.
+	/// Tons that the ship carries, 100 if left out. A station must supply and demand as
+	/// much.
 	pub cargo: i32,
-	/// The market was reported within so many hours.
+	/// The markets of both stations were reported within so many hours, 48 if left out.
 	pub max_market_age_hours: i32,
+	/// What both stations must be like.
 	pub station: StationSearch,
 }
 
@@ -255,11 +265,27 @@ struct Market {
 }
 
 /// Finds the pairs of stations with the highest profit for a ton there and back.
-/// It compares the nearest stations to the point, at most 1,500.
+///
+/// It compares only the nearest stations to the point, at most 1,500. The answer is
+/// complete when these were compared, also if the radius has more.
+/// [`Found::searched_radius_ly`] says how far they reach.
+///
+/// Each row of the answer is one pair of stations, the highest `profit_per_ton` first:
+///
+/// - `first` and `second`: the station nearer to the point and the other one. Each has
+///   `station` (its name), `type`, `id`, `system` (only the name), `arrival_ls`,
+///   `market_at` and `distance_ly` from the point. If the request asks for a kind of
+///   technology broker, it also has `technology_broker`.
+/// - `hop_ly`: how far they are apart
+/// - `there`: what to bring from the first to the second station, with `commodity`,
+///   `buy_price`, `sell_price` and `profit_per_ton`. Null if nothing makes a profit.
+/// - `back`: the same from the second to the first
+/// - `profit_per_ton`: the profits of both ways together
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, for example if
+/// [`TradeSearch::max_hop_ly`] is not 0 to 500, and [`SearchError::Execution`] if the
+/// database fails.
 pub async fn find_trades(
 	db: &mut PgConnection,
 	search: &TradeSearch,

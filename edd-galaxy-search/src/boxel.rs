@@ -41,13 +41,21 @@ const LOOKUP: u64 = 1_024;
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum SizeClass {
+	/// Cubes with an edge of 10 light-years.
 	A,
+	/// Cubes with an edge of 20 light-years.
 	B,
+	/// Cubes with an edge of 40 light-years.
 	C,
+	/// Cubes with an edge of 80 light-years.
 	D,
+	/// Cubes with an edge of 160 light-years.
 	E,
+	/// Cubes with an edge of 320 light-years.
 	F,
+	/// Cubes with an edge of 640 light-years.
 	G,
+	/// Cubes with an edge of 1,280 light-years.
 	H,
 }
 
@@ -102,7 +110,9 @@ pub struct GapSearch {
 	pub continue_at: Option<String>,
 }
 
-/// Gaps in the numbers of boxels, in the same order each time.
+/// One page of missing numbers in boxels, in the same order each time.
+///
+/// [`find_gaps`] explains the terms.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Gaps {
 	/// The boxels with candidates on this page. A boxel that the request names is
@@ -113,18 +123,23 @@ pub struct Gaps {
 	pub finished: Finished,
 	/// Parts that took too long to read. Nothing is known about gaps in them.
 	pub unread: Vec<Unread>,
-	/// Classes for which the search can only see the first 4,096 numbers.
-	/// This applies even when no candidates were found.
+	/// The classes of this search in which only the numbers below 4,096 are read, `g` and
+	/// `h`. See [`find_gaps`].
 	pub limited_size_classes: Vec<SizeClass>,
-	/// Whether this page is the last and has no unread or truncated coverage.
+	/// Whether this is the last page, everything on it was read, and no class is limited.
+	///
+	/// It is about this page only. An earlier one can have parts in [`Gaps::unread`].
 	pub search_complete: bool,
+	/// Why this page ended before the search did. `None` on the last page.
 	pub stopped_by: Option<Stop>,
-	/// The address where the next page starts.
+	/// The address where the next page starts, for [`GapSearch::continue_at`]. `None` on
+	/// the last page.
 	pub continue_at: Option<String>,
+	/// A fixed text for whoever reads the answer. It says what a candidate means.
 	pub note: &'static str,
 }
 
-/// Why there is another page.
+/// Why a page of [`find_gaps`] is not the last one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stop {
@@ -132,53 +147,74 @@ pub enum Stop {
 	Limit,
 	/// The page looked up as many addresses as it may.
 	Lookups,
+	/// The time that the caller gave was up.
 	Time,
 }
 
+/// Sums of the boxels that a page of [`find_gaps`] finished.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Finished {
 	/// Boxels with at least one known system.
 	pub boxels: u64,
+	/// Systems that the catalog has in these boxels.
 	pub known_systems: u64,
+	/// Numbers below the highest known one of their boxel without a known system.
 	pub missing_numbers: u64,
 }
 
+/// Boxels that a page of [`find_gaps`] could not read in time.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Unread {
+	/// The box that they are in.
 	pub bounds: Bounds,
+	/// The size classes that were not read there.
 	pub size_classes: Vec<SizeClass>,
 }
 
 /// One boxel with what is known about it and what is missing.
+///
+/// [`find_gaps`] explains what a boxel is. Its cube is a
+/// [`Cube`](edd_galaxy_model::address::Cube) of the model.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Boxel {
 	/// How the names of its systems start, if that is known.
 	pub name: Option<String>,
+	/// The letter in the names of its systems, which also gives its edge.
 	pub size_class: SizeClass,
 	/// A candidate can be anywhere in here.
 	pub bounds: Bounds,
+	/// What the catalog has about the boxel.
 	pub evidence: Evidence,
+	/// The missing numbers on this page, lowest first. The next page can go on with the
+	/// same boxel. Empty only in a boxel that the request names.
 	pub candidates: Vec<Candidate>,
 }
 
-/// What the public records say about a boxel.
+/// What the catalog says about one boxel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Evidence {
+	/// Systems that the catalog has in the boxel. In a class of
+	/// [`Gaps::limited_size_classes`], these and all other numbers here are only about
+	/// systems with a number below 4,096.
 	pub known_systems: u64,
 	/// Known systems that have a name of their own.
 	pub own_names: u64,
-	/// Systems without a dated visit, including those known only from routes.
+	/// Known systems of which nobody knows when they were last visited, for example
+	/// because only plotted routes name them.
 	pub undated: u64,
-	/// Null if no system is known. The numbers above it are unknown, not missing.
+	/// The highest number of a known system. `None` if no system is known. The numbers
+	/// above it are unknown, not missing.
 	pub highest_number: Option<u64>,
-	/// Whether only the lowest numbers were read, so a higher one can be known.
+	/// Whether a higher number than [`Evidence::highest_number`] can be known. It is true
+	/// in a class of [`Gaps::limited_size_classes`].
 	pub highest_is_minimum: bool,
-	/// Numbers below the highest without a system on the map in this boxel.
+	/// Numbers below the highest without a known system in this boxel.
 	pub missing_numbers: u64,
+	/// How sure it is that the game uses the proposed names here.
 	pub names: NameBasis,
 }
 
-/// Where proposed names come from.
+/// How sure the names are that are proposed for the candidates of a boxel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NameBasis {
@@ -191,9 +227,10 @@ pub enum NameBasis {
 	Unknown,
 }
 
-/// A system that is probably missing in the records.
+/// A system that is probably missing in the catalog.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Candidate {
+	/// The number that it would have in its boxel.
 	pub number: u64,
 	/// The address that the system would have, as a decimal string.
 	pub address: String,
@@ -201,6 +238,7 @@ pub struct Candidate {
 	/// than one where a named region cuts through it, and none if the name of its
 	/// sector is unknown.
 	pub proposed_names: Vec<String>,
+	/// Why the number counts as missing, as a sentence for people.
 	pub reason: String,
 }
 
@@ -209,11 +247,34 @@ const NOTE: &str = "A candidate is a number without a public record, not proof t
 	galaxy map of the game. Numbers above the highest known one and boxels without a known system \
 	are unknown. For limited_size_classes only numbers 0 through 4095 are checked.";
 
-/// Finds numbers that are missing below the highest known one of each boxel.
+/// Finds systems that are probably missing in the catalog, by gaps in their numbers.
+///
+/// A **boxel** is a cube of the galaxy with the systems of one [size class](SizeClass).
+/// The game numbers these systems from zero, and the number is part of a system's
+/// address. If the numbers 0, 1, 3 and 5 of a boxel are known, somebody can look for 2
+/// and 4 in the galaxy map. Such a missing number is a **candidate**. It is not proof
+/// that the system exists.
+///
+/// A number counts as missing only after a lookup of its exact address found nothing.
+/// Numbers above the highest known one are not candidates. For how many systems may be
+/// there, see [`boxel_estimate`](crate::boxel_estimate).
+///
+/// One call answers with one page. The page ends when it has as many candidates as the
+/// request allows, when it looked up 16,384 addresses, or when `time` is up. If
+/// [`Gaps::continue_at`] is set, repeat the request with it for the next page.
+///
+/// What the answer says about a boxel is about the whole boxel, also where the bounds of
+/// the request cut through it.
+///
+/// In the classes `g` and `h`, only the numbers below 4,096 are read, because such a boxel
+/// is too large to read it all. A higher number is neither known nor missing for this
+/// search, so [`Gaps::search_complete`] stays false.
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the request does not have exactly one of a boxel
+/// and bounds, if a number is outside its range, if the boxel is unknown, or if
+/// [`GapSearch::continue_at`] is from another search. Returns [`SearchError::Execution`]
+/// if the database fails.
 pub async fn find_gaps(
 	db: &mut PgConnection,
 	request: &GapSearch,

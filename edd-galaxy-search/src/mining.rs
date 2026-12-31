@@ -25,7 +25,7 @@ use std::{
 pub struct HotspotSearch {
 	/// For example platinum, painite, `low_temperature_diamond` or tritium.
 	pub mineral: String,
-	/// Fewest hotspots of it in the rings of one body.
+	/// Fewest hotspots of it in one single ring.
 	pub min_count: Option<i16>,
 	/// Any of these ring classes: icy, metallic, `metal_rich` or rocky.
 	pub ring_classes: Vec<String>,
@@ -33,38 +33,61 @@ pub struct HotspotSearch {
 	pub reserves: Vec<String>,
 	/// Farthest from the arrival star in light-seconds.
 	pub max_arrival_ls: Option<f32>,
-	/// Least demand of the market in tons.
+	/// Least demand of the market in tons, 1 if left out.
 	pub min_demand: i32,
 	/// The market was reported within so many hours.
 	pub max_market_age_hours: Option<i32>,
 	/// What the station that buys it must be like.
 	pub station: StationSearch,
-	/// Light-years, 0 to 1000. With it the answer lists rings instead of two
-	/// lists: each ring with hotspots of the mineral, ranked by their count, then
-	/// by hotspots of other minerals on the same ring, then by distance, and with
-	/// the best place to sell it within this distance of the ring's system.
+	/// Light-years, 0 to 1000. With it the answer has one list, the rings with the most
+	/// hotspots of the mineral, and for each the best place to sell it within this
+	/// distance of its system.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub sell_radius_ly: Option<f64>,
 }
 
-/// The nearest hotspots, and the best prices within the same radius.
+/// The answer of [`find_hotspots`]: the nearest hotspots, and the best prices within the
+/// same radius.
+///
+/// The two lists come from two searches, each with its own completeness.
 #[derive(Clone, Debug, Serialize)]
 pub struct Hotspots {
+	/// Bodies with hotspots of the mineral in a ring, nearest first. The rows are those
+	/// of [`find_bodies`].
 	pub hotspots: Found,
+	/// Stations that buy the mineral, the highest price first.
 	pub markets: MarketFound,
 }
 
-/// Rings with hotspots of a mineral, each with the best sell near it.
+/// The answer of [`find_hotspot_rings`]: rings with hotspots of a mineral, each with the
+/// best place to sell it.
 #[derive(Clone, Debug, Serialize)]
 pub struct HotspotRings {
-	/// At most `limit` rings, in the order of `ranking`.
+	/// One JSON object for each ring, in the order of [`HotspotRings::ranking`], at most as
+	/// many as the limit:
+	///
+	/// - `system` with `address`, `name` and `position_ly`, then `distance_ly`, `body_id`,
+	///   `body_name`, `arrival_ls` and `reserve`
+	/// - `ring` with `ordinal`, `name`, `class` and `signals_at`
+	/// - `hotspot_count` of the mineral, `other_hotspots` with the `name` and `count` of
+	///   each other mineral, and their sum `other_hotspot_count`
+	/// - `body_signals_at` and `scanned_at`
+	/// - `sell`: the best place to sell it near this system. `status` is `found`,
+	///   `no_sell_in_range`, `partial` or `timeout`, as [`SellCoverage`] explains.
+	///   `search_complete` and `searched_radius_ly` are about this buyer. `best` is null
+	///   or has `station`, `sell_price`, `demand`, `distance_ly` from the system of the
+	///   ring, `market_at`, `age_hours` and `technology_broker`.
 	pub rings: Vec<Value>,
 	/// Whether the rings are the best within the radius.
 	pub search_complete: bool,
-	/// No better ring is missing that is nearer than this.
+	/// How far from the center all rings were looked at, in light-years. A better one can
+	/// be farther away.
 	pub searched_radius_ly: f64,
+	/// How the rings are ordered, in words.
 	pub ranking: &'static str,
+	/// How far from each system a buyer was looked for, as the request asked.
 	pub sell_radius_ly: f64,
+	/// For how many systems the search for a buyer was complete.
 	pub sell_coverage: SellCoverage,
 }
 
@@ -72,12 +95,17 @@ pub struct HotspotRings {
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
 pub enum HotspotAnswer {
+	/// Without [`HotspotSearch::sell_radius_ly`]: hotspots and markets in two lists.
 	Lists(Hotspots),
+	/// With [`HotspotSearch::sell_radius_ly`]: rings, each with the best place to sell
+	/// near it.
 	Rings(HotspotRings),
 }
 
-/// Answers the `hotspots` search: with `sell_radius_ly` by ring, otherwise with
-/// the two lists of [`find_hotspots`].
+/// Finds hotspots of a mineral in rings, and where to sell it.
+///
+/// With [`HotspotSearch::sell_radius_ly`] the answer is that of [`find_hotspot_rings`],
+/// otherwise that of [`find_hotspots`].
 ///
 /// # Errors
 /// As [`find_hotspots`] and [`find_hotspot_rings`].
@@ -123,9 +151,13 @@ fn hotspot_markets(search: &HotspotSearch) -> MarketSearch {
 
 /// Finds hotspots of a mineral and the best places to sell it.
 ///
+/// Use [`search_hotspots`] for a request that may have
+/// [`HotspotSearch::sell_radius_ly`].
+///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, for example for an
+/// unknown mineral, or if it has a `sell_radius_ly`. Returns [`SearchError::Execution`] if
+/// the database fails.
 pub async fn find_hotspots(
 	db: &mut PgConnection,
 	search: &HotspotSearch,
@@ -151,15 +183,18 @@ pub async fn find_hotspots(
 	Ok(Hotspots { hotspots, markets })
 }
 
-/// Finds at most `limit` rings with hotspots of a mineral, ranked as `rings::RANKING`
-/// says, and for each the best price for it within `sell_radius_ly` of the ring's system.
+/// Finds the rings with the most hotspots of a mineral, and for each the best place to
+/// sell it.
 ///
-/// The limit counts rings after ranking. Each system is searched for a buyer at most
-/// once, in rank order. `sell.status` says whether that search was complete.
+/// The order is that of [`HotspotRings::ranking`]. A buyer can be as far as
+/// [`HotspotSearch::sell_radius_ly`] from the system of the ring. Each system is searched
+/// for one at most once, in the order of the rings. `sell.status` of a row says how that
+/// went, in the words of [`SellCoverage`].
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, for example for an
+/// unknown mineral, or if it has no `sell_radius_ly`. Returns [`SearchError::Execution`]
+/// if the database fails.
 pub async fn find_hotspot_rings(
 	db: &mut PgConnection,
 	search: &HotspotSearch,
@@ -240,12 +275,13 @@ pub async fn find_hotspot_rings(
 pub struct MaterialSearch {
 	/// Every one of these raw materials. The first one decides the order.
 	pub materials: Vec<MaterialFilter>,
+	/// Highest surface gravity in g, where Earth has 1.
 	pub max_gravity_g: Option<f32>,
 	/// Farthest from the arrival star in light-seconds.
 	pub max_arrival_ls: Option<f32>,
-	/// Whether there is volcanism, which makes sites with more to collect.
+	/// Whether there is volcanism of any kind.
 	pub volcanic: Option<bool>,
-	/// Farthest from a body to its trader in light-years.
+	/// Farthest from a body to its trader in light-years, 0 to 1000, 100 if left out.
 	pub max_trader_ly: f64,
 	/// What the station with the trader must be like.
 	pub station: StationSearch,
@@ -263,8 +299,9 @@ pub struct MaterialSearch {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FarmingOrder {
-	/// Selenium uses geological evidence and estimated pool share. Other
-	/// raw materials use surface abundance. Distance breaks ties.
+	/// The best to collect the material first. For selenium these are bodies with
+	/// geological sites where few other materials drop, and for the others those with the
+	/// largest share of the surface.
 	#[default]
 	Rank,
 	/// Nearest first.
@@ -299,9 +336,17 @@ impl Default for MaterialSearch {
 /// Finds the bodies with the most of a raw material, and for each the nearest
 /// trader that exchanges raw materials.
 ///
+/// Use [`search_materials`] for a request that may have [`MaterialSearch::farming`].
+///
+/// Only landable bodies are in the answer. The rows are those of [`find_bodies`], and each
+/// has a `raw_material_trader`. Its `station` is a [`StationRow`](crate::StationRow), or
+/// null if none was found within [`MaterialSearch::max_trader_ly`]. Its `search_complete`
+/// is false if the time was up before the whole distance was searched.
+///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, for example without a
+/// material, or if it asks for farming. Returns [`SearchError::Execution`] if the database
+/// fails.
 pub async fn find_materials(
 	db: &mut PgConnection,
 	search: &MaterialSearch,
@@ -386,30 +431,36 @@ async fn collect(
 /// A farm that a player documented, and where its system is.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DocumentedFarm {
-	/// Always `documented_farm`, unlike the evidence for a candidate.
+	/// Always `documented_farm`. For the bodies in [`Farms::candidates`] it is
+	/// `catalog_candidate`.
 	pub evidence: &'static str,
+	/// What the player reported.
 	pub farm: &'static farming::Farm,
 	/// Always false: nobody checks these reports in the game.
 	pub verified_by_eddington: bool,
-	/// A decimal string. Null if no source has reported the system.
+	/// The address of the system as a decimal string. This and the next two are `None` if
+	/// the catalog does not have the system.
 	pub system_address: Option<String>,
+	/// Light-years from Sol as `[x, y, z]`.
 	pub position_ly: Option<[f64; 3]>,
-	/// From the center of the search, rounded to hundredths.
+	/// Light-years from the center of the search, rounded to hundredths.
 	pub distance_ly: Option<f64>,
 }
 
 /// Bodies to farm a raw material on, and the farms that players documented.
 #[derive(Clone, Debug, Serialize)]
 pub struct Farms {
-	/// Catalog candidates: bodies with the material, each with `farming`.
+	/// Bodies with the material. [`find_material_farms`] explains the rows.
 	#[serde(flatten)]
 	pub candidates: Found,
+	/// The first material of the request, by its name in the catalog.
 	pub material: &'static str,
 	/// How the candidates are ordered, in words.
 	pub ranking: &'static str,
 	/// How the material is collected on candidates, with sources, if known.
 	pub method: Option<&'static farming::Pool>,
-	/// Places that players reported, within the radius or not located.
+	/// Places that players reported within the radius, the nearest first. Those that the
+	/// catalog does not have come last.
 	pub documented_farms: Vec<DocumentedFarm>,
 	/// False if time ran out while locating the documented farms.
 	pub farm_lookup_complete: bool,
@@ -419,7 +470,9 @@ pub struct Farms {
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
 pub enum Materials {
+	/// Without [`MaterialSearch::farming`]: bodies, the most of the first material first.
 	Bodies(Found),
+	/// With [`MaterialSearch::farming`]: bodies ranked for farming, and documented farms.
 	Farms(Box<Farms>),
 }
 
@@ -443,12 +496,27 @@ pub async fn search_materials(
 /// Ranks bodies for farming the first material, and lists the farms that players
 /// documented within the radius.
 ///
-/// The order of the candidates is explained in each row's `farming.reasons`. Ranking
-/// precedes the result limit.
+/// So far, this crate knows documented farms and a method to collect only for selenium.
+/// [`Farms::ranking`] says how the bodies are ordered.
+///
+/// The rows of [`Farms::candidates`] are those of [`find_materials`], and each has
+/// `farming`:
+///
+/// - `method`: what to `collect` and `at` which kind of site. It is null unless a method
+///   is known and somebody reported such a site there.
+/// - `evidence`: always `catalog_candidate`
+/// - `geological_sites`: `reported`, `none_reported` or `unknown`, and
+///   `geological_signals`, their number
+/// - `surface_percent`: the share of the material on the surface
+/// - `pool_share_percent`: the estimated share among everything that drops there, see
+///   [`Pool`](farming::Pool), and `competing_materials`, the others with their `name` and
+///   `surface_percent`. Both are null if they cannot be estimated.
+/// - `reasons`: the same as sentences for people
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, for example without a
+/// material, or if it does not ask for farming. Returns [`SearchError::Execution`] if the
+/// database fails.
 pub async fn find_material_farms(
 	db: &mut PgConnection,
 	search: &MaterialSearch,

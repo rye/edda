@@ -71,6 +71,14 @@ const INSTALL_PATIENCE: Duration = Duration::from_secs(30);
 
 /// Creates what is missing of the schema and adds the model's new terms.
 ///
+/// It sets up an empty database, and brings an existing store up to date after an update of
+/// the program. It does what [`create_tables`] and [`create_indexes`] do. Don't call it
+/// between a [`load()`](crate::load()) and [`finish_load`](crate::finish_load), because a
+/// load refuses a store with indexes.
+///
+/// A store can stay in use. Changes of its tables can make others wait until they are
+/// done. A new index can take long, but others read and write while it is built.
+///
 /// # Errors
 /// Returns an error if a statement fails, if the database was set up by a newer program, or
 /// if the store is being loaded or finished. Tables and indexes that were already committed
@@ -280,8 +288,11 @@ pub(crate) async fn check_tables(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 
-/// Creates the keys and indexes, each in a transaction of its own. If this is
-/// interrupted, the next time goes on with the first one that is missing.
+/// Creates the keys and indexes. If this is interrupted, the next time goes on with the
+/// first one that is missing.
+///
+/// [`install`] and [`finish_load`](crate::finish_load) do it too. Call it alone only if you
+/// want nothing else of what they do.
 ///
 /// # Errors
 /// Returns an error if a statement fails, or if the store is being loaded, installed or
@@ -386,7 +397,11 @@ fn statements(script: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Whether the schema is there with its first indexes and every change, so that
-/// reports can be merged. Indexes that were added later may still be missing.
+/// reports can be merged.
+///
+/// Indexes that were added later may still be missing. The searches need some of those
+/// changes only, so `edd-galaxy-search` has an `is_ready` of its own, which can be true
+/// while this is false.
 ///
 /// # Errors
 /// Returns an error if the database cannot be read.

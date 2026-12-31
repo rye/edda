@@ -37,8 +37,8 @@ enum Aspect {
 	Location,
 }
 
-/// How much each score counts in the total, from 0 for not at all to 10. If left
-/// out it is 5.
+/// How much each score counts in the total, from 0 for not at all to 10, 5 if left out.
+/// At least one must be above 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
@@ -85,11 +85,15 @@ pub enum MustHave {
 	LandableRocky,
 	/// A landable world with much metal, for extraction.
 	LandableMetal,
+	/// An Earth-like world.
 	EarthLike,
+	/// A water world.
 	WaterWorld,
+	/// A world that can be terraformed.
 	Terraformable,
 	/// A body with biological signals.
 	Life,
+	/// A body with rings where the reserves are pristine.
 	PristineRings,
 	/// A black hole or neutron star.
 	BlackHoleOrNeutronStar,
@@ -97,13 +101,15 @@ pub enum MustHave {
 	FullScan,
 }
 
-/// What a colony must be like, and what counts most. A filter that is left out
-/// accepts every uninhabited system without a station within 15 light-years of an
-/// inhabited one.
+/// What a system for a colony must be like, and what counts most.
+///
+/// It is always within 15 light-years of an inhabited one, without known inhabitants or
+/// stations. Carriers, megaships and stations of an unknown type do not count.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct ColonySearch {
+	/// How much each score counts in the total.
 	pub weights: ColonyWeights,
 	/// Every one of these.
 	pub must_have: Vec<MustHave>,
@@ -167,11 +173,69 @@ async fn faction_of(db: &mut PgConnection, name: Option<&str>) -> Result<Option<
 	})
 }
 
-/// Finds the best systems to claim, the highest total first.
+/// Finds the best systems to claim for a colony, the highest total first.
+///
+/// A system gets a score from 0 to 100 for each of four aspects, which are those of
+/// [`ColonyWeights`]. The total is their mean, weighted as the request asks. Every aspect
+/// goes by what players reported, so a low score can also mean that nobody scanned the
+/// system.
+///
+/// # Which systems are offered
+///
+/// Every filter of [`ColonySearch`] must match, and besides these rules hold:
+///
+/// - An inhabited system is at most 15 light-years away, because a claim starts from one.
+/// - No inhabitants are known. A system whose population nobody reported is offered with
+///   a warning.
+/// - No station is known except carriers and megaships. A station of an unknown type does
+///   not exclude the system, because it can be a carrier that is gone. It gives a warning,
+///   unless its name is one of a carrier.
+///   [`SystemSearch::colonizable`](crate::SystemSearch::colonizable) is stricter there.
+/// - A construction site excludes the system, because somebody has claimed it. If the
+///   system was reported without inhabitants more than 35 days after the site, the claim
+///   has probably ended, and the site only gives a warning.
+///
+/// # Rows
+///
+/// Each row is one system with `address`, `name`, `position_ly`, `distance_ly` and:
+///
+/// - `total` and `scores`: for each aspect the `score` and its `reasons`. A reason has a
+///   `fact`, its `count` or `distance_ly`, and the `points` for it.
+/// - `home_distance_ly`: from [`ColonySearch::home_system`], or else from the center
+/// - `inhabited_within_15_ly`: how many inhabited systems are so near
+/// - `nearest_inhabited`, `supply_hub` and `power_support`: the nearest inhabited system,
+///   the nearest with at least a million people and a refinery, extraction or industrial
+///   economy, and one from which a power reaches this system. Each has `address`, `name`,
+///   `distance_ly` from this system, `population`, `economy`, `second_economy`,
+///   `controlling_faction`, `power`, `power_state`, `power_at` and `factions_at`, or is
+///   null if there is none within 30 light-years.
+/// - `claim_station`: a station from which to claim, in the nearest system that has one.
+///   Of several there, it is one with the largest pad. It has `id`, `name`, `faction`,
+///   `allegiance`, `arrival_ls`, `docked_at`, `largest_pad`, `system` and `distance_ly`
+///   from this system. Null means that nobody reported a System
+///   Colonisation contact in reach. There can still be one.
+/// - `warnings`: signs that the system may not be free. Each has a `kind`, which is
+///   `unknown_station`, `construction_site`, `colonization_beacon` or
+///   `unknown_population`, and can have a `name` and `seen_at`.
+/// - `star_class`, `body_count` and `updated_at`
+/// - `scan`: how completely the system was scanned. `state` is `none`, `unknown_total`,
+///   `partial` or `complete`, beside the counts `reported_total`, `known` and `scanned`.
+/// - `bodies`: the number of `stars`, `planets` and `landable` ones, and `kinds` with
+///   `class`, `count` and `landable`
+/// - `refinery_world`: the landable rocky body nearest to the arrival star, with
+///   `body_id`, `name` and `arrival_ls`, or null
+/// - `rings`: `body_id`, `ordinal`, `name`, `class`, `reserve` and `hotspots`, without
+///   belts
+/// - `port_economies`: each `economy` that a port could get from a body, and `bodies`, the
+///   number of such bodies
+///
+/// If the time was up before all of this was read, a row has `details_missing`. What was
+/// not read is then missing or null.
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense, for example for an
+/// unknown faction or if all weights are 0, and [`SearchError::Execution`] if the database
+/// fails.
 pub async fn find_colonies(
 	db: &mut PgConnection,
 	search: &ColonySearch,
@@ -181,14 +245,15 @@ pub async fn find_colonies(
 	find_colonies_with_execution(db, search, near, time, &mut crate::Execution::ordinary()).await
 }
 
-/// Like [`find_colonies`], with caller-owned [`crate::Execution`] continuation state.
+/// Like [`find_colonies`], and it can go on where an earlier search ended.
 ///
-/// A resumed execution skips alternative search strategies already attempted. The caller
-/// may retrieve a checkpoint after a successful partial answer.
+/// [`Checkpoint`](crate::Checkpoint) explains how. The filter and the area must be those
+/// of the search that the checkpoint is from.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] for another search's checkpoint or if the database fails.
+/// [`SearchError::Execution`] if the checkpoint is from another area or the database
+/// fails.
 pub async fn find_colonies_with_execution(
 	db: &mut PgConnection,
 	search: &ColonySearch,

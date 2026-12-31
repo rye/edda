@@ -27,7 +27,8 @@ const OLD_LOADERS: [&str; 2] = [APPLICATION, "edda-galaxy-store"];
 /// `expected_batches` is `skipped + batches` of the [`Loaded`](crate::Loaded)
 /// that the load returned for the whole dump with `every` 1. The caller has to
 /// know that the dump was complete in every run of the load and that none rejected
-/// a record, because the store cannot tell.
+/// a record, because the store cannot tell. No later run adds a rejected record. If it
+/// matters, drop the schema and load again with a program that can read it.
 ///
 /// The disk is checked before each large step, if there is one. Progress goes
 /// to standard error. If this is interrupted, call it again with the same

@@ -17,10 +17,15 @@ pub struct Difference {
 	/// Values that the reports have.
 	pub compared: i64,
 	/// Those that the store has differently or not at all. For times, only those
-	/// that are later in the reports.
+	/// that are later in the reports. Differences are normal, because a newer report
+	/// can have replaced the value.
 	pub different: i64,
-	/// Those of them in a row that is not newer than the report.
+	/// Those of the different ones that no newer report explains, because the stored row is
+	/// missing or not newer. They can be errors. The rows of some tables have no time, for
+	/// example those of rings and markets, and count as not newer.
 	pub unexplained: i64,
+	/// One of the unexplained differences: the key of the row, and the reported and the
+	/// stored value, both cut short. `None` if there is none.
 	pub example: Option<String>,
 }
 

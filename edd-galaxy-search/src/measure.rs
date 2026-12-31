@@ -3,7 +3,18 @@
 //! A caller runs a search inside [`Meter::scope`] and reads [`Meter::work`] when it
 //! ends, also when it was dropped halfway. Without a meter nothing is measured.
 //! Nothing here reads the database or changes what a search does, and the work holds no
-//! value of a request. Only an [`Outline`], which has to be asked for, knows the place.
+//! value of a request.
+//!
+//! The searches near a point are measured. Not every other function of this crate is.
+//! For example, [`read_batch`](crate::read_batch) counts nothing.
+//!
+//! Two more things are here, which most callers do not need:
+//!
+//! - [`Shape`] says what kind of request it was, without its names and numbers.
+//! - An [`Outline`] keeps enough of an answer to compare it with a second answer to the
+//!   same request, for example to find out whether more time gives a better one. It has
+//!   to be asked for with [`Meter::with_outline`], and it knows the place of the request.
+//!   [`can_compare`], [`outlined`], [`Difference`] and [`Origin`] belong to it.
 use crate::{
 	CarrierMaterialFound, Found, HotspotAnswer, MarketFound, Materials, Near, Opportunities,
 	SearchError, StationFound,
@@ -120,7 +131,9 @@ pub struct Work {
 	pub searches: u32,
 	/// Those of them that did not look everywhere they had to.
 	pub incomplete_searches: u32,
+	/// The ways in which rows were looked for so far.
 	pub strategies: BTreeSet<Strategy>,
+	/// How much the answer has. `None` until [`answered`] was called.
 	pub answer: Option<Extent>,
 	last: Option<Stop>,
 	complete: Option<Stop>,
@@ -131,6 +144,7 @@ pub struct Work {
 /// How much an answer has.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Extent {
+	/// Rows, those of all lists together.
 	pub rows: usize,
 	/// The part of the radius that it covers, from 0 to 1.
 	pub radius_share: f64,
@@ -161,6 +175,28 @@ impl Work {
 }
 
 /// Collects the work of one request.
+///
+/// A clone counts for the same request as the original.
+///
+/// ```no_run
+/// use edd_galaxy_search::{Near, SearchError, SystemSearch, find_systems, measure};
+/// use std::time::Duration;
+///
+/// # async fn search(db: &mut sqlx::PgConnection) -> Result<(), SearchError> {
+/// let meter = measure::Meter::default();
+/// let near = Near::new([0.0; 3], 100.0, 20)?;
+/// let found = meter
+///     .scope(async {
+///         let filter = SystemSearch::default();
+///         let found = find_systems(db, &filter, &near, Duration::from_secs(4)).await?;
+///         measure::answered(&found, near.radius_ly());
+///         Ok::<_, SearchError>(found)
+///     })
+///     .await?;
+/// println!("{} rows after {} statements", found.rows.len(), meter.work().statements);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, Debug, Default)]
 pub struct Meter {
 	work: Arc<Mutex<Work>>,
@@ -169,7 +205,7 @@ pub struct Meter {
 }
 
 impl Meter {
-	/// A meter that keeps an outline of the answer too.
+	/// A meter that also keeps an outline of the answer that is passed to [`outlined`].
 	#[must_use]
 	pub fn with_outline() -> Self {
 		Self {
@@ -178,6 +214,7 @@ impl Meter {
 		}
 	}
 
+	/// Whether the meter was made to keep an outline of the answer.
 	#[must_use]
 	pub fn keeps_outline(&self) -> bool {
 		self.outline.is_some()
@@ -194,6 +231,7 @@ impl Meter {
 		METER.scope(self.clone(), future).await
 	}
 
+	/// What was done so far. It can be read while the searches still run.
 	#[must_use]
 	pub fn work(&self) -> Work {
 		self.lock().clone()
@@ -339,10 +377,12 @@ fn share(searched: f64, radius_ly: f64) -> f64 {
 	}
 }
 
-/// Keeps an outline of an answer, if the meter is for that.
+/// Keeps an outline of an answer, if the meter is from [`Meter::with_outline`].
+///
+/// Only the first answer is kept.
 ///
 /// # Errors
-/// A typed row could not be serialized at the outline boundary.
+/// Returns an error if a row cannot be written as JSON.
 pub fn outlined(answer: &impl Answer, near: &Near) -> serde_json::Result<()> {
 	METER
 		.try_with(|meter| {
@@ -356,25 +396,30 @@ pub fn outlined(answer: &impl Answer, near: &Near) -> serde_json::Result<()> {
 		.unwrap_or(Ok(()))
 }
 
-/// Serialized rows used only for building a measurement outline.
-/// Legacy JSON rows are borrowed; typed answers encode them at this boundary.
+/// The lists of an answer, to make an [`Outline`] of them.
+///
+/// Each has its rows as JSON, and how far from the center everything was looked at.
 pub type OutlineLists<'a> = Vec<(Cow<'a, [Value]>, f64)>;
 
-/// How many rows an answer has, and up to which distance none is missing.
+/// How many rows an answer has, and how far the search looked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reach {
+	/// Rows, those of all lists together.
 	pub rows: usize,
+	/// How far from the center everything was looked at, in light-years. With several
+	/// lists it is the shortest of their distances.
 	pub searched_radius_ly: f64,
 }
 
 /// An answer to a search near a point.
 pub trait Answer: Serialize {
+	/// How many rows the answer has and how far it looked.
 	fn reach(&self) -> Reach;
 
-	/// Rows for outline comparison, the best first, each list with the distance
-	/// up to which none is missing.
+	/// The rows of each list, the best first, to make an [`Outline`] of them.
+	///
 	/// # Errors
-	/// A typed row could not be serialized.
+	/// Returns an error if a row cannot be written as JSON.
 	fn lists(&self) -> serde_json::Result<OutlineLists<'_>>;
 }
 

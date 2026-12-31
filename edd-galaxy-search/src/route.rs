@@ -71,8 +71,8 @@ pub struct RouteRules {
 	/// tank is full at the start. If left out, fuel does not matter.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub scoopable_every: Option<u8>,
-	/// Never stop at a neutron star or white dwarf, except for a boost that is allowed
-	/// and used, and at the start and the end.
+	/// Stop at a neutron star or white dwarf only to use a boost that is allowed. The
+	/// start and the end may be one.
 	#[serde(default)]
 	pub avoid_remnants: bool,
 	/// Jump four times as far from neutron stars. Each boost damages the drive.
@@ -166,6 +166,7 @@ pub struct RouteSearch {
 	pub from_system: Option<String>,
 	/// The name or address of the system to go to.
 	pub to_system: String,
+	/// How the ship jumps, and where it may stop.
 	pub rules: RouteRules,
 }
 
@@ -175,9 +176,9 @@ pub struct RouteSearch {
 pub enum RouteStatus {
 	/// There is a route.
 	Found,
-	/// None goes through the systems that were read. Those are all that are reported
-	/// within `corridor_ly` of the straight line, except in crowded cells. Others can
-	/// still connect the two.
+	/// No route goes through the systems that were read. The search read all reported
+	/// systems within `corridor_ly` of the straight line, except in crowded cells. A route
+	/// through other systems can still exist.
 	NotFoundInCorridor,
 	/// The time was up before there was one.
 	OutOfTime,
@@ -185,22 +186,25 @@ pub enum RouteStatus {
 	ReadLimit,
 }
 
-/// An end of a route.
+/// One of the two ends of a route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RouteEnd {
+	/// The system where the route begins.
 	Start,
+	/// The system where the route ends.
 	End,
 }
 
-/// A completed search for a route, not a proof that a path exists or does not
-/// exist in the galaxy. Database and invalid-request errors are returned separately.
+/// How a search for a route ended.
 ///
-/// Match the result instead of interpreting independent nullable success fields:
+/// No route in the catalog does not mean that there is none in the galaxy, because the
+/// catalog has only systems that somebody reported.
 ///
 /// ```
 /// use edd_galaxy_search::Route;
-/// fn search_was_interrupted(result: &Route) -> bool {
+/// /// Whether the search was cut short before it found a route.
+/// fn was_interrupted(result: &Route) -> bool {
 ///     match result {
 ///         Route::Found(_) | Route::NotFoundInCorridor(_) => false,
 ///         Route::OutOfTime(_) | Route::ReadLimit(_) => true,
@@ -208,7 +212,7 @@ pub enum RouteEnd {
 /// }
 /// ```
 ///
-/// Successful evidence cannot serve as the payload of a failed result:
+/// A route cannot be in a result without one:
 ///
 /// ```compile_fail
 /// use edd_galaxy_search::{FoundRoute, Route};
@@ -216,26 +220,27 @@ pub enum RouteEnd {
 ///     Route::OutOfTime(found)
 /// }
 /// ```
+///
+/// As JSON it is one flat object with `status`, `stops` and the other facts. Without a
+/// route, `stops` is empty, `is_fewest` is false, and the other facts about a route are
+/// null.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
-	/// A route through reported systems, with a nonempty itinerary.
+	/// A route through reported systems.
 	Found(FoundRoute),
-	/// No path through the systems read in the corridor.
+	/// No route through the systems that were read, see
+	/// [`RouteStatus::NotFoundInCorridor`].
 	NotFoundInCorridor(FailedRoute),
-	/// The search exhausted its time before finding a path.
+	/// The time was up before there was a route.
 	OutOfTime(FailedRoute),
-	/// The search reached its read limit before finding a path.
+	/// There were too many systems or map cells to read before there was a route.
 	ReadLimit(FailedRoute),
 }
 
-/// An ordered, nonempty sequence of stops, beginning at the origin and ending at the
-/// destination.
+/// The stops of a route in their order, from the first system to the last.
 ///
-/// A same-system route contains one stop and no jumps. Distinct systems at the same
-/// position still count as separate stops.
-///
-/// Itineraries are produced by the route plotter. Callers can inspect the stops
-/// but cannot construct an empty itinerary or alter the stored metrics.
+/// There is at least one stop. A route from a system to itself has one stop and no jumps.
+/// Only the search makes itineraries, so the numbers fit the stops.
 ///
 /// ```compile_fail
 /// use edd_galaxy_search::Itinerary;
@@ -250,71 +255,73 @@ pub struct Itinerary {
 }
 
 impl Itinerary {
-	/// Stops from origin to destination, including both endpoints.
+	/// The stops with both ends.
 	#[must_use]
 	pub fn stops(&self) -> &[RouteStop] {
 		&self.stops
 	}
 
-	/// Consume the itinerary and return its ordered stops.
+	/// The stops with both ends, taken out of the itinerary.
 	#[must_use]
 	pub fn into_stops(self) -> Vec<RouteStop> {
 		self.stops
 	}
 
-	/// The number of jumps, including any return to a previously visited system.
+	/// How many jumps there are, one fewer than stops.
 	#[must_use]
 	pub fn jumps(&self) -> usize {
 		self.stops.len() - 1
 	}
 
-	/// Total length of all jumps in light-years, as accumulated by the plotter.
+	/// The lengths of all jumps added up, in light-years.
 	#[must_use]
 	pub fn distance_ly(&self) -> f64 {
 		self.distance_ly
 	}
 }
 
-/// A path found through the reported systems. The search may have stopped
-/// before ruling out a shorter path.
+/// A route through reported systems. There can be a better one, see
+/// [`FoundRoute::is_fewest`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct FoundRoute {
-	/// The ordered route, including both ends.
+	/// The stops.
 	pub itinerary: Itinerary,
-	/// Whether no route through reported systems can have fewer jumps.
+	/// Whether no route through reported systems can have fewer jumps. If false, nobody
+	/// knows.
 	pub is_fewest: bool,
-	/// Modeled jumps elapsed since the last scoopable star, measured at the destination.
-	/// None without a scoopable-star constraint; this is not a fuel-consumption model.
+	/// Jumps since the ship was last at a star that gives fuel, counted at the end of the
+	/// route. `None` if the rules do not ask for such stars.
 	pub jumps_since_fuel: Option<u8>,
-	/// Evidence about the search, independent of which path it found.
+	/// What the search looked at.
 	pub evidence: RouteEvidence,
 }
 
-/// Evidence from a search that did not find a route. This does not establish
-/// that a path through the galaxy is impossible.
+/// What is known when no route was found.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FailedRoute {
-	/// An end from which all reachable reported systems were considered, if known.
+	/// The end from which the ship cannot get away: every reported system that it can
+	/// reach from there was looked at, and the other end is not among them. `None` if
+	/// that is not known.
 	pub cut_off: Option<RouteEnd>,
-	/// The reachable reported system nearest the destination, if known.
+	/// How close to the end ships can get, if that is known.
 	pub nearest_reached: Option<NearestReached>,
-	/// Evidence available even when a path was not found.
+	/// What the search looked at.
 	pub evidence: RouteEvidence,
 }
 
-/// Facts common to successful and unsuccessful route searches.
+/// What a search for a route looked at, whether it found one or not.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RouteEvidence {
-	/// Straight-line distance from origin to destination, in light-years.
+	/// The distance between the two systems in light-years.
 	pub straight_line_ly: f64,
 	/// No route can have fewer jumps than this, because of the straight line alone.
 	pub fewest_possible_jumps: usize,
-	/// Coverage of the reported systems examined by the search.
+	/// How much of the catalog the search has seen.
 	pub searched: Searched,
 }
 
 impl Route {
-	/// The result category, also used by the flat JSON response and jump tables.
+	/// The result as one word.
 	#[must_use]
 	pub fn status(&self) -> RouteStatus {
 		match self {
@@ -325,7 +332,7 @@ impl Route {
 		}
 	}
 
-	/// The successful search result, if the search found a path.
+	/// The route, if there is one.
 	#[must_use]
 	pub fn found(&self) -> Option<&FoundRoute> {
 		match self {
@@ -334,7 +341,7 @@ impl Route {
 		}
 	}
 
-	/// Evidence specific to an unsuccessful search, if no path was found.
+	/// What is known without a route. `None` if there is one.
 	#[must_use]
 	pub fn failure(&self) -> Option<&FailedRoute> {
 		match self {
@@ -345,7 +352,7 @@ impl Route {
 		}
 	}
 
-	/// Facts available regardless of the result category.
+	/// What the search looked at.
 	#[must_use]
 	pub fn evidence(&self) -> &RouteEvidence {
 		match self {
@@ -399,8 +406,11 @@ impl Serialize for Route {
 /// A stop of a route. What nobody reported is null.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RouteStop {
+	/// The address of the system, as a decimal string.
 	pub address: String,
+	/// The name of the system.
 	pub name: Option<String>,
+	/// Light-years from Sol as `[x, y, z]`.
 	pub position_ly: [f64; 3],
 	/// The class of the star at which ships arrive.
 	pub star_class: Option<String>,
@@ -416,9 +426,12 @@ pub struct RouteStop {
 	pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
+/// The system nearest to the end of a leg that the ship can get to.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NearestReached {
+	/// That system.
 	pub system: RouteStop,
+	/// Jumps from the start of the leg to there.
 	pub jumps: usize,
 	/// From there to the end in a straight line.
 	pub left_ly: f64,
@@ -438,7 +451,7 @@ pub struct Searched {
 	pub crowded_cells: usize,
 }
 
-/// Several legs, one after the other.
+/// A route through several systems, one leg after the other.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RouteLegs {
 	/// The route of each leg. They end with the first that was not found.
@@ -456,15 +469,25 @@ pub struct JumpTable {
 	pub jumps: Vec<Vec<Option<u16>>>,
 	/// [`RouteStatus::Found`] if no number is missing.
 	pub status: RouteStatus,
+	/// How much of the catalog the search has seen.
 	pub searched: Searched,
 }
 
 /// Looks for the route with the fewest jumps between two systems, and of several the
 /// shortest.
 ///
+/// It goes only through systems of the catalog. It reads those near the straight line
+/// first, and others farther from it while time is left and that can help. There can still
+/// be a better route, and [`FoundRoute::is_fewest`] says whether that is ruled out. A good
+/// value for `time` is [`DEFAULT_TIME`](crate::DEFAULT_TIME).
+///
+/// A line longer than [`MOST_LEG_LY`] is refused, and so is one that needs more than 300
+/// jumps even if it were straight. For a longer way, use [`plot_legs`] with stops
+/// between.
+///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense or goes too far,
-/// and [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the request makes no sense or goes too far, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn plot_route(
 	db: &mut PgConnection,
 	from: Place,
@@ -548,7 +571,7 @@ pub async fn plot_legs(
 /// ship that begins with a full tank, and `first_jump_range_ly` is not used.
 ///
 /// # Errors
-/// As [`plot_route`].
+/// As [`plot_route`]. No two of the systems may be farther apart than [`MOST_LEG_LY`].
 pub async fn count_jumps(
 	db: &mut PgConnection,
 	stops: &[Place],

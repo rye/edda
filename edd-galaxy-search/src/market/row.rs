@@ -17,8 +17,9 @@ const SHAPE: Shape = Shape {
 	undecoded: "decode market fields",
 };
 
-/// One commodity at one station. Station facts remain flat in serialized
-/// answers; Rust callers access the named station summary separately.
+/// One commodity at one station.
+///
+/// In JSON, the fields of [`MarketRow::station`] are beside the others.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct MarketRow {
 	/// The station. Its `market_at` says when these prices were reported.
@@ -42,15 +43,16 @@ pub struct MarketRow {
 	pub technology_broker: Option<BrokerSummary>,
 }
 
-/// The typed answer to a market search. A partial answer is not a confirmed
-/// negative, even if it contains no rows.
+/// The answer of [`find_markets`](crate::find_markets).
+///
+/// [`Found`] explains what an answer means that is not complete.
 #[derive(Clone, Debug, Serialize)]
 pub struct MarketFound {
 	/// Offers in the requested order, up to the requested result limit.
 	pub rows: Vec<MarketRow>,
 	/// Whether the rows are all or the best of those within the radius.
 	pub search_complete: bool,
-	/// Nothing is missing that is nearer than this distance in light-years.
+	/// How far from the center everything was looked at, in light-years.
 	pub searched_radius_ly: f64,
 }
 

@@ -16,6 +16,7 @@ const SMALL_TABLE: u64 = 1024 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Environment {
+	/// When it was read, by the clock of the database.
 	pub read_at: DateTime<Utc>,
 	/// The operator's name for the hardware and its usual load. Nothing here can see
 	/// those, so evidence counts only where the operator gives the same name.

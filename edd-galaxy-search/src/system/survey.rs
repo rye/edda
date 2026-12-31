@@ -4,20 +4,22 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
 
+/// How far systems without known inhabitants were surveyed. Each needs at least one planet
+/// with a complete scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Survey {
-	/// Uninhabited or unknown population, with at least one classified planet.
-	/// Display available evidence even when there are no known footfall leads.
+	/// All such systems, whatever else was reported.
 	Overview,
-	/// All counted bodies classified, all planets explicitly unmapped, all
-	/// landable bodies explicitly without footfall and no contrary evidence.
+	/// Every body was scanned, and reports say that nobody had mapped any planet or walked
+	/// on a landable one.
 	ScannedOnly,
-	/// At least one classified planet, no known maps, samples or footfalls.
-	/// Includes incomplete coverage and unknown flags.
+	/// Nobody reported a map, an organism sample or a footfall. The scans can be
+	/// incomplete, and somebody can have been there without a report.
 	NoActivityReported,
-	/// Recent landable first-footfall candidates, even in partly mapped systems.
+	/// At least one landable planet of which a scan of the last 180 days said that nobody
+	/// had walked there. Other planets can be mapped.
 	Footfall,
 }
 

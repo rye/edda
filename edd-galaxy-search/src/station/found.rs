@@ -11,10 +11,11 @@ const SHAPE: Shape = Shape {
 	undecoded: "decode station fields",
 };
 
-/// One station near the search center. Station facts remain flat in serialized
-/// answers; Rust callers access the named station summary separately.
+/// One station near the center of the search. In JSON the facts of the station are beside
+/// the other fields.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct StationRow {
+	/// What is known of the station.
 	#[serde(flatten)]
 	pub station: StationFacts,
 	/// Distance from the search center, rounded to hundredths of light-years.
@@ -25,15 +26,16 @@ pub struct StationRow {
 	pub technology_broker: Option<BrokerDetails>,
 }
 
-/// The typed answer to a station search. A partial answer is not a confirmed
-/// negative, even if it contains no rows.
+/// The answer of [`find_stations`](crate::find_stations).
+///
+/// [`Found`] explains what an answer means that is not complete.
 #[derive(Clone, Debug, Serialize)]
 pub struct StationFound {
 	/// Stations, nearest first, up to the requested result limit.
 	pub rows: Vec<StationRow>,
 	/// Whether the rows are all or the nearest of those within the radius.
 	pub search_complete: bool,
-	/// Nothing is missing that is nearer than this distance in light-years.
+	/// How far from the center everything was looked at, in light-years.
 	pub searched_radius_ly: f64,
 }
 

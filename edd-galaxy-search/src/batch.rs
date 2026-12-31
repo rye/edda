@@ -14,9 +14,12 @@ use serde_json::{Map, Value};
 use sqlx::PgConnection;
 use std::collections::HashMap;
 
-/// Which systems, and what about them besides their stations.
+/// What [`read_batch`] reads: which systems, and what about them besides their stations.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BatchRead {
+	/// The addresses of the systems, from
+	/// [`SystemAddress::to_i64`](edd_galaxy_model::address::SystemAddress::to_i64). The
+	/// order does not matter.
 	pub addresses: Vec<i64>,
 	/// The bodies and rings with signals or genera, as `body_signals`.
 	pub body_signals: bool,
@@ -24,12 +27,30 @@ pub struct BatchRead {
 	pub high_value_bodies: bool,
 }
 
-/// Reads systems by address. One that nobody reported is missing from the answer,
-/// and so is every fact that nobody reported. The answer is `None` if it would be
-/// larger than `most_bytes`.
+/// Reads a few facts about many systems by address, for example to annotate a route.
+///
+/// The answer has a JSON object for each address that the catalog knows. It always has
+/// the list `stations`, and the lists that the request asks for. A system that nobody
+/// reported is missing from the answer, and so is every fact that nobody reported. A list
+/// is empty where nothing of its kind is known.
+///
+/// - **The system** has `name`, `position_ly`, `star_class` of the arrival star,
+///   `body_count` and `updated_at`.
+/// - **`stations`**, the nearest to the arrival star first: `id` as a string, `name`,
+///   `type`, `pads` with the number of `small`, `medium` and `large` ones, `largest_pad`,
+///   `services`, `arrival_ls` and `updated_at`.
+/// - **`body_signals`**: `body_id`, `name`, `signals`, `signals_at` and `genera_at`. Each
+///   signal has `name`, `count` (missing for a genus) and `ring` (missing on the surface).
+/// - **`high_value_bodies`**, the most valuable first: `body_id`, `name`, `class`,
+///   `terraforming`, `landable`, `arrival_ls`, `scanned_at` and `value_cr`, which
+///   [`BodySearch::min_value_cr`](crate::BodySearch::min_value_cr) explains.
+///
+/// The answer is `None` if it would be larger than `most_bytes`. The function sets no
+/// time limit. Its parts are separate statements, so run it in a transaction with one
+/// snapshot and with a `statement_timeout`.
 ///
 /// # Errors
-/// Returns an error if the database fails.
+/// Returns an error if the database fails, also if a statement takes too long.
 pub async fn read_batch(
 	db: &mut PgConnection,
 	request: &BatchRead,
@@ -71,12 +92,14 @@ pub async fn read_batch(
 	Ok(Some(answer))
 }
 
-/// A moment by which every earlier write to the catalog had ended. A row that was
-/// written before it was in the catalog at that moment, just as it is now.
+/// A moment, to find out later which systems have not changed in the catalog since.
 ///
-/// The tables have no time at which a system was first stored, and a system that
-/// only plotted routes name has no time at all. The transaction number that
-/// `PostgreSQL` keeps with each row tells whether it is older than a mark.
+/// [`mark_catalog`] sets it, and [`read_catalog`] compares with it. It works until the
+/// database server restarts. After that, no system counts as older than the mark.
+//
+// The tables have no time at which a system was first stored, and a system that only
+// plotted routes name has no time at all. The transaction number that PostgreSQL keeps
+// with each row tells whether it is older than a mark.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogMark {
 	at: DateTime<Utc>,
@@ -117,43 +140,52 @@ pub async fn mark_catalog(db: &mut PgConnection) -> Result<CatalogMark> {
 /// What the catalog had about many systems at one moment.
 #[derive(Clone, Debug)]
 pub struct CatalogRead {
-	/// Not after the moment, by the clock of the database.
+	/// When the transaction of the read started, by the clock of the database.
 	pub checked_at: DateTime<Utc>,
-	/// When the full stream was verified. A contiguous prefix alone cannot prove
-	/// that the loader reached the end of the dump.
+	/// When it was confirmed that a dump of the whole galaxy had been loaded to its end.
+	/// `None` if that was not confirmed.
 	pub dump_loaded_at: Option<DateTime<Utc>>,
-	/// When a source of later reports was last merged.
+	/// When reports from after the dump were last merged. Only a source that remembers how
+	/// far it was read counts.
 	pub merged_at: Option<DateTime<Utc>>,
-	/// The systems that the catalog has. Any other that was asked for is not in it.
+	/// The systems that the catalog has, by address. Any other that was asked for is not
+	/// in it.
 	pub systems: HashMap<i64, CatalogEntry>,
 }
 
 /// What the catalog has about one system.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct CatalogEntry {
-	/// The row was written before the mark. False also if there was no mark.
+	/// Whether the row of the system was there before the mark and has not been written
+	/// since.
+	///
+	/// `false` does not mean that the system was unknown then, because a later report
+	/// can write the row again. It is also `false` without a mark.
 	#[serde(default)]
 	pub stored_before_mark: bool,
-	/// When somebody in the system last reported anything.
+	/// When somebody in the system last reported anything. `None` if that is unknown, as
+	/// for a system that only plotted routes name.
 	pub updated_at: Option<DateTime<Utc>>,
 	/// The oldest time that a stored fact about the system or its bodies has. Older
 	/// reports can have been replaced.
 	pub oldest_report_at: Option<DateTime<Utc>>,
+	/// How completely the system is surveyed.
 	pub state: CatalogState,
+	/// How many stars, planets and moons a discovery scan counted. `None` if nobody
+	/// reported a count.
 	pub reported_total: Option<i64>,
-	/// Stars, planets and moons.
+	/// How many of its stars, planets and moons the catalog has.
 	pub cataloged: i64,
 	/// Cataloged bodies without a class or a complete scan.
 	pub lacking_detail: i64,
-	/// Nothing but plotted routes names the system.
+	/// Whether the system is only known from routes that players plotted.
 	pub route_only: bool,
 }
 
-/// Reads which systems the catalog has, and how completely each is surveyed. The
-/// answer is `None` if it would be larger than `most_bytes`.
+/// Reads which systems the catalog has, and how completely each is surveyed.
 ///
-/// Run it in a transaction with one snapshot, or its parts can be from different
-/// moments.
+/// The answer is `None` if it would be larger than `most_bytes`. The function sets no time
+/// limit. Its parts are separate statements, so run it in a transaction with one snapshot.
 ///
 /// # Errors
 /// Returns an error if the database fails.
@@ -197,16 +229,18 @@ pub async fn read_catalog(
 /// A star, planet or moon that the catalog has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub struct CatalogBody {
+	/// The number that the game gives the body within its system.
 	pub body_id: i64,
-	/// Without a class or a complete scan.
+	/// Whether its class or a complete scan is missing.
 	pub lacks_detail: bool,
 	/// The game's time of the newest scan that somebody reported.
 	pub scanned_at: Option<DateTime<Utc>>,
 }
 
-/// Reads the bodies that [`CatalogEntry::cataloged`] counts, by system. A system
-/// without any is missing. The answer is `None` if it would be larger than
-/// `most_bytes`.
+/// Reads the bodies that [`CatalogEntry::cataloged`] counts, by the address of the system.
+///
+/// A system without any is missing. The answer is `None` if it would be larger than
+/// `most_bytes`. The function sets no time limit.
 ///
 /// # Errors
 /// Returns an error if the database fails.

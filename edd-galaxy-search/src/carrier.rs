@@ -13,12 +13,15 @@ use std::time::Duration;
 mod row;
 pub use row::{CarrierMaterialFound, CarrierMaterialRow};
 
+/// What fleet carriers must sell or buy at their bar, where commanders trade what they
+/// collect on foot.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct CarrierMaterialSearch {
 	/// A name or the game's symbol, for example aerogel.
 	pub material: String,
+	/// Whether the player wants to buy or sell the material. Buy if left out.
 	pub side: Side,
 	/// Least number for sale when buying, or still wanted when selling. 1 if left
 	/// out.
@@ -27,20 +30,16 @@ pub struct CarrierMaterialSearch {
 	pub price_limit: Option<i32>,
 	/// The carrier's list was reported within so many hours.
 	pub max_age_hours: Option<i32>,
+	/// Which offers come first. The best price if left out.
 	pub order: MarketOrder,
 }
 
 /// Finds fleet carriers whose bar sells or buys a material.
 ///
-/// The lists come without the place of the carrier, so `placed_at` of a row says
-/// when it was last seen in its system.
+/// [`CarrierMaterialRow`] says what a row has. A report about a bar does not say where the
+/// carrier is, so it can have jumped since it was last seen in the system of the row, at
+/// [`CarrierMaterialRow::placed_at`].
 ///
-/// # Errors
-/// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] if the database fails or a returned row does not match
-/// the carrier contract.
-///
-/// Consumers can use the material facts without inspecting JSON:
 /// ```
 /// use edd_galaxy_search::CarrierMaterialFound;
 /// fn offers(found: &CarrierMaterialFound) -> Vec<(i64, &str, i32, i32)> {
@@ -48,6 +47,11 @@ pub struct CarrierMaterialSearch {
 ///         row.price, row.quantity)).collect()
 /// }
 /// ```
+///
+/// # Errors
+/// Returns [`SearchError::Refused`] if the request makes no sense, for example for a
+/// missing or unknown material, and [`SearchError::Execution`] if the database fails or a
+/// row does not have the expected fields.
 pub async fn find_carrier_materials(
 	db: &mut PgConnection,
 	search: &CarrierMaterialSearch,
@@ -58,16 +62,15 @@ pub async fn find_carrier_materials(
 		.await
 }
 
-/// Like [`find_carrier_materials`], with caller-owned [`crate::Execution`] continuation
-/// state.
+/// Like [`find_carrier_materials`], and it can go on where an earlier search ended.
 ///
-/// A resumed execution skips alternative search strategies already attempted. The caller
-/// may retrieve a checkpoint after a successful partial answer.
+/// [`Checkpoint`](crate::Checkpoint) explains how. The filter and the area must be those
+/// of the search that the checkpoint is from.
 ///
 /// # Errors
 /// Returns [`SearchError::Refused`] if the request makes no sense, and
-/// [`SearchError::Execution`] for another search's checkpoint, if the database fails, or if
-/// a returned row does not match the carrier contract.
+/// [`SearchError::Execution`] if the checkpoint is from another area, if the database
+/// fails, or if a row does not have the expected fields.
 pub async fn find_carrier_materials_with_execution(
 	db: &mut PgConnection,
 	search: &CarrierMaterialSearch,

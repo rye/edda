@@ -50,8 +50,11 @@ impl std::ops::AddAssign for Changes {
 /// What reports added to the store.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contribution {
+	/// What became of the reports about systems.
 	pub systems: Changes,
+	/// What became of the reports about stars, planets, moons and other bodies.
 	pub bodies: Changes,
+	/// What became of the reports about stations.
 	pub stations: Changes,
 }
 

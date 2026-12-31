@@ -41,6 +41,7 @@ const FOOTFALL: f64 = 8.0;
 pub enum Task {
 	/// Scan and map a planet.
 	Map {
+		/// The planet. In JSON its fields are beside the others.
 		#[serde(flatten)]
 		body: TaskBody,
 		/// The estimate for a scan and a map if others already did both.
@@ -50,31 +51,39 @@ pub enum Task {
 	},
 	/// Land and walk on a planet of which a report said that nobody had.
 	Land {
+		/// The planet. In JSON its fields are beside the others.
 		#[serde(flatten)]
 		body: TaskBody,
 	},
 	/// Look for all bodies of a system that lacks some in the public reports.
 	Find {
+		/// What the public reports lack.
 		state: Gap,
+		/// How many bodies somebody counted there. Null if nobody reported it.
 		reported_total: Option<u32>,
 		/// Bodies of that total that nobody has reported.
 		missing: Option<u32>,
 		/// Known only because somebody's route went through.
 		route_only: bool,
+		/// When somebody last reported anything from there. Null without such a report.
 		reported_at: Option<String>,
+		/// The time for a discovery scan and to find every body.
 		seconds: Seconds,
 	},
 	/// Fly there and look.
 	See {
+		/// What there is to see.
 		sight: Sight,
-		/// Without a `body_id` it is the arrival star.
+		/// The body. Without a `body_id` it is the arrival star.
 		#[serde(flatten)]
 		body: TaskBody,
+		/// Whether ships can land there. Null if nobody knows.
 		landable: Option<bool>,
 		/// How far the rings reach, in radii of the planet.
 		ring_radii: Option<f64>,
-		/// The other planet of a close pair, and what is between their centers.
+		/// The name of the other planet of a close pair.
 		companion: Option<String>,
+		/// Kilometers between the centers of the two.
 		companion_km: Option<f64>,
 		/// The estimate for a scan and a map. It doesn't decide anything.
 		credits: Option<i64>,
@@ -85,26 +94,36 @@ pub enum Task {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Gap {
-	/// No star or planet is on file, and no number of bodies.
+	/// No body is known, and nobody reported how many there are.
 	Unscanned,
-	/// Some are, and nobody has reported how many there are.
+	/// Some bodies are known, but nobody reported how many there are. In
+	/// [`CatalogState::NoTotal`] there can also be none.
 	NoTotal,
-	/// Fewer are than somebody reported.
+	/// Fewer bodies are known than somebody counted.
 	MissingBodies,
 }
 
+/// The body that a task is about. What nobody reported is null.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TaskBody {
+	/// The number that the game gives the body within its system. Null for the arrival star.
+	/// In JSON it is a decimal string here, and not a number as in other answers.
 	#[serde(serialize_with = "text")]
 	pub body_id: Option<i64>,
+	/// The name of the body.
 	pub body: Option<String>,
+	/// The class of the body, for example `water_world`.
 	pub class: Option<String>,
+	/// Light-seconds from the arrival star.
 	pub arrival_ls: Option<f64>,
+	/// The surface gravity in g, where Earth has 1.
 	pub gravity_g: Option<f64>,
 	/// Biological signals, if somebody counted them.
 	pub biological: Option<u32>,
 	/// When somebody last reported what the task is about.
 	pub reported_at: Option<String>,
+	/// The time for the task, with the flight there from the task before it. The first
+	/// task also has the time for the discovery scan.
 	pub seconds: Seconds,
 }
 

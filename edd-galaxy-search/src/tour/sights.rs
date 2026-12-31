@@ -41,20 +41,27 @@ const KM_PER_AU: f64 = 149_597_870.7;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sight {
+	/// A black hole, supermassive ones too.
 	BlackHole,
+	/// A Wolf-Rayet star.
 	WolfRayet,
+	/// A neutron star.
 	NeutronStar,
+	/// A white dwarf.
 	WhiteDwarf,
+	/// An Earth-like world.
 	EarthLike,
+	/// An ammonia world.
 	AmmoniaWorld,
+	/// A water world.
 	WaterWorld,
-	/// Two planets that circle each other closely.
+	/// Two planets whose centers are at most six radii of the larger one apart.
 	ClosePair,
 	/// A planet with rings above ground that a ship can land on.
 	RingedGround,
-	/// Rings that reach far out.
+	/// Rings that reach out at least six times as far as their planet.
 	WideRings,
-	/// Many biological signals.
+	/// A body with at least three biological signals.
 	Life,
 }
 

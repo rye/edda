@@ -29,11 +29,12 @@ pub struct Written {
 	pub reports: u64,
 	/// Messages about a system or station that is not stored. They are lost.
 	pub unplaced: u64,
-	/// The same, but these are held until it is stored.
+	/// Messages about a system or station that is not stored, which the store holds until
+	/// it is.
 	pub held: u64,
 	/// Messages that were held before, and no longer are, because it is stored now.
 	pub released: u64,
-	/// Messages that were held for too long and deleted.
+	/// Held messages that were deleted, because they were too old or too many.
 	pub expired: u64,
 	/// Messages that a program attached to the wrong system.
 	pub misplaced: u64,
@@ -46,20 +47,30 @@ pub struct Written {
 /// What became of one message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-	/// At least one of its reports was merged, if only to find nothing new in it.
+	/// At least one of its reports was compared with the store. It need not have changed
+	/// anything.
 	Merged,
-	/// It has nothing for the store, for the reason given.
+	/// It has nothing for the store, for the reason given. The reason is a fixed text.
 	Nothing(&'static str),
 	/// It is about a system or station that is not stored, and is lost.
+	///
+	/// This is rare, because the store holds such messages. It can't hold a line that is no
+	/// message of EDDN.
 	Unplaced,
-	/// The same, but the store keeps it and merges it when the place is stored.
+	/// It is about a system or station that is not stored. The store holds it for up to 7
+	/// days, and merges it when the place is stored.
 	Held,
 	/// A program attached it to the wrong system.
 	Misplaced,
-	/// It could not be read.
+	/// It could not be read. The text is the error.
 	Unreadable(String),
 	/// The database refused its data.
-	Refused { sqlstate: String, error: String },
+	Refused {
+		/// The code that PostgreSQL gives the error.
+		sqlstate: String,
+		/// The text of the error.
+		error: String,
+	},
 }
 
 impl std::ops::AddAssign for Written {
@@ -77,8 +88,13 @@ impl std::ops::AddAssign for Written {
 
 /// Merges reports into the store.
 ///
-/// Reports may come in any order and more than once. Only one writer at a time
-/// merges; others wait for it.
+/// Reports may come in any order and more than once. Only one writer at a time merges. The
+/// others wait until its call ends, or with [`Writer::reports`] only until a transaction
+/// of it ends.
+///
+/// A call merges in several transactions. If it fails, a part can be stored, and the same
+/// reports can be given again. If the future of a call is dropped, drop the writer too,
+/// because its connection can still keep other writers waiting.
 pub struct Writer {
 	db: PgConnection,
 	names: Names,
@@ -130,8 +146,8 @@ impl Writer {
 	/// read or stored is printed to standard error and left out.
 	///
 	/// # Errors
-	/// Returns an error if the database fails for another reason. The lines can be
-	/// given again.
+	/// A line whose data the database refuses is no error. Returns an error if the database
+	/// fails otherwise, for example if the connection is lost. The lines can be given again.
 	pub async fn lines(
 		&mut self,
 		lines: &[impl AsRef<[u8]>],
@@ -273,12 +289,13 @@ impl Writer {
 		Ok((written, outcomes))
 	}
 
-	/// The connection, for other statements between merges.
+	/// The connection, for other statements between merges. It keeps settings for merging:
+	/// it avoids reading whole tables, and compiles no queries.
 	pub fn connection(&mut self) -> &mut PgConnection {
 		&mut self.db
 	}
 
-	/// How far a source has been merged.
+	/// How far a source has been merged. `None` if nobody has set it.
 	///
 	/// # Errors
 	/// Returns an error if the database cannot be read.
@@ -292,6 +309,10 @@ impl Writer {
 	}
 
 	/// Remembers how far a source has been merged.
+	///
+	/// The caller chooses the name of the source and what the number means, for example the
+	/// number of the last message. Call it after the merge. A crash between the two does no
+	/// harm, because the same reports can be merged again.
 	///
 	/// # Errors
 	/// Returns an error if the database cannot be written.

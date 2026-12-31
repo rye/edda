@@ -1,6 +1,16 @@
 use super::Bridge;
 use serde_json::{Value, to_value};
 
+/// The values that an enum accepts. Each has a description of its own.
+fn choices(schema: &Value) -> Vec<&str> {
+	let choices = schema["oneOf"].as_array().unwrap();
+	assert!(choices.iter().all(|one| one["description"].is_string()));
+	choices
+		.iter()
+		.map(|one| one["const"].as_str().unwrap())
+		.collect()
+}
+
 #[test]
 fn registered_query_tools_keep_input_schemas() {
 	let router = Bridge::tool_router();
@@ -19,8 +29,11 @@ fn station_search_offers_a_strict_broker_kind() {
 	let router = Bridge::galaxy_router();
 	let tool = router.get("galaxy_stations").unwrap();
 	let schema = to_value(&tool.input_schema).unwrap();
-	let kinds = &schema["$defs"]["BrokerType"]["enum"];
-	assert_eq!(kinds, &serde_json::json!(["guardian", "human"]), "{schema}");
+	assert_eq!(
+		choices(&schema["$defs"]["BrokerType"]),
+		["guardian", "human"],
+		"{schema}"
+	);
 	assert!(
 		schema["$defs"]["StationSearch"]["properties"]["technology_broker_type"].is_object(),
 		"{schema}"
@@ -95,8 +108,11 @@ fn market_search_says_that_the_side_is_the_players() {
 	let router = Bridge::galaxy_router();
 	let tool = router.get("galaxy_markets").unwrap();
 	let schema = to_value(&tool.input_schema).unwrap();
-	let sides = &schema["$defs"]["Side"]["enum"];
-	assert_eq!(sides, &serde_json::json!(["buy", "sell"]), "{schema}");
+	assert_eq!(
+		choices(&schema["$defs"]["Side"]),
+		["buy", "sell"],
+		"{schema}"
+	);
 	let side = &schema["$defs"]["MarketSearch"]["properties"]["side"];
 	assert_eq!(side["default"], "buy", "{side}");
 	let guidance = side["description"].as_str().unwrap();

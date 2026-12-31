@@ -16,7 +16,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
-/// How long a directory search may take. It then answers with what it has.
+/// A good time to give [`find_by_name`] and [`find_in_area`]. When it is up, they answer
+/// with what they have.
 pub const DIRECTORY_TIME: Duration = Duration::from_secs(1);
 /// Addresses to look up before reading the map.
 const MOST_GUESSES: usize = 4096;
@@ -28,9 +29,11 @@ const CELL: f64 = 32.0;
 const EDGE: f64 = 65_535.0;
 const NAME: &str = "lower(galaxy.system_name(s.address, s.region, s.name))";
 
-/// The systems that a directory search found.
+/// The systems that [`find_by_name`] or [`find_in_area`] found.
 #[derive(Clone, Debug, Serialize)]
 pub struct Listed {
+	/// One JSON object for each system, with `address`, `name`, `position_ly` and
+	/// `updated_at`, which is null if nobody knows it. The function says in which order.
 	pub systems: Vec<Value>,
 	/// Whether no other system matches. If not, there are more than the limit, or
 	/// the time was up.
@@ -40,9 +43,13 @@ pub struct Listed {
 /// Finds systems whose names start with a text in any letter case, in the order of
 /// their names.
 ///
+/// If the text is already the whole name of a system, the search spends only a short time
+/// on longer names that start the same. [`Listed::search_complete`] can then be false
+/// although `time` was not up.
+///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the text or the limit makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if the text does not have 1 to 256 bytes or the limit
+/// is not 1 to 100, and [`SearchError::Execution`] if the database fails.
 pub async fn find_by_name(
 	db: &mut PgConnection,
 	prefix: &str,
@@ -306,12 +313,14 @@ fn region(place: NamedPlace) -> Option<i16> {
 }
 
 /// Finds systems in an area of the map at any height, the nearest to its center on
-/// the plane of the galaxy first. The area is `[low x, low z, high x, high z]`, and
-/// its edges belong to it.
+/// the plane of the galaxy first.
+///
+/// The area is `[low x, low z, high x, high z]` in light-years from Sol, and its edges
+/// belong to it.
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] if the area or the limit makes no sense, and
-/// [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] if a low number of the area is not below the high one
+/// or the limit is not 1 to 100, and [`SearchError::Execution`] if the database fails.
 pub async fn find_in_area(
 	db: &mut PgConnection,
 	area: [f64; 4],

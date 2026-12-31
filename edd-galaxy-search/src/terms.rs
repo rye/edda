@@ -136,11 +136,27 @@ pub(crate) async fn goods(
 	Ok(ids)
 }
 
-/// The values that a filter knows, for example those of `station_service`.
+/// Lists the names that a filter knows, in one vocabulary.
+///
+/// A vocabulary is a list of names for one thing, for example `station_service`,
+/// `government`, `commodity`, `module` or `ship`. Filters find a name in any letter case,
+/// and refuse one that is not in its vocabulary.
+///
+/// Commodities, modules, ships and `onfoot_material` come in the order of their names, the
+/// others in that of their codes. `edd_galaxy_model::vocabulary` has all vocabularies, and
+/// so does the error for an unknown one. Most filters are named like theirs. These are
+/// not:
+///
+/// - `star_classes` and the `classes` of bodies: `body_class`
+/// - the `signals` of systems: `system_signal`, and those of bodies: `body_signal`
+/// - `conflicts`: `conflict_type`
+/// - `types` and `services` of stations: `station_type` and `station_service`
+/// - the `material` of carriers: `onfoot_material`
+/// - the `mineral` of hotspots: `body_signal`
 ///
 /// # Errors
-/// Returns [`SearchError::Refused`] for a vocabulary that does not exist, with a list of
-/// those that do, and [`SearchError::Execution`] if the database fails.
+/// Returns [`SearchError::Refused`] for a vocabulary that does not exist, and
+/// [`SearchError::Execution`] if the database fails.
 pub async fn list_terms(
 	db: &mut PgConnection,
 	vocabulary: &str,

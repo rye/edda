@@ -90,10 +90,10 @@ mod footfall;
 pub use continuation::{BodyMessage, Continuation, Moment};
 
 use anyhow::{Context, Result, ensure};
-use edd_event_narration::NarrationOptions;
-use edd_events::{STREAM_SCHEMA_VERSION, StreamMessage};
+use edd_event_narration::{Narration, NarrationOptions};
+use edd_events::{JournalEvent, STREAM_SCHEMA_VERSION, StreamMessage};
 use edd_exploration::Opportunity;
-use edd_exploration_scoring::{Alert, Category, ScoringState};
+use edd_exploration_scoring::{Alert, Category, Observation as Scored, ScoringState};
 use serde::{Deserialize, Serialize};
 use std::{
 	collections::{BTreeMap, BTreeSet, VecDeque},
@@ -408,7 +408,16 @@ impl Freshness {
 /// text that contains names from the game.
 #[must_use]
 pub fn safe_text(text: &str) -> String {
-	text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')).take(400).collect()
+	let is_invisible = |c: char| {
+		matches!(
+			c,
+			'\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+		)
+	};
+	text.chars()
+		.filter(|&c| !c.is_control() && !is_invisible(c))
+		.take(400)
+		.collect()
 }
 
 fn body_message(
@@ -438,7 +447,7 @@ fn body_message(
 
 fn decorate_score_alerts(
 	event: &serde_json::Value,
-	narration: &mut edd_event_narration::Narration,
+	narration: &mut Narration,
 	body: &mut Option<BodyMessage>,
 	alerts: &[Alert],
 	system: Option<&str>,
@@ -535,6 +544,49 @@ fn derived(
 			followup: safe_text(text.strip_prefix(&format!("{label}. ")).unwrap_or(&text)),
 		}),
 	})
+}
+
+/// An alert about a scored body that an announcement tells.
+struct RaisedAlert {
+	/// For [`Utterance::eligibility_key`].
+	key: String,
+	/// When the oldest fact behind it is too old.
+	expires_at: u64,
+}
+
+/// Whether there is an alert, and all facts behind it are recent enough to announce it.
+fn is_fresh(scored: &Scored, freshness: Freshness) -> bool {
+	!scored.alerts.is_empty()
+		&& scored
+			.required_times
+			.iter()
+			.all(|time| timestamp(time.as_deref()).is_some_and(|at| freshness.is_news(at)))
+}
+
+/// Whether the event is no replay, and its parts agree with each other.
+fn is_live_and_complete(event: &JournalEvent) -> bool {
+	let kind = event.payload.get("event").and_then(|kind| kind.as_str());
+	!event.replay && kind == Some(event.kind.as_str()) && (1..=256).contains(&event.id.len())
+}
+
+fn spoken(payload: &serde_json::Value, narration: &Narration) -> String {
+	safe_text(&edd_event_narration::speech_text(payload, narration))
+}
+
+/// The same body, with its follow-up as a voice says it.
+fn spoken_body(
+	payload: &serde_json::Value,
+	narration: &Narration,
+	body: &BodyMessage,
+) -> BodyMessage {
+	let followup = Narration {
+		kind: narration.kind.clone(),
+		text: body.followup.clone(),
+	};
+	BodyMessage {
+		followup: spoken(payload, &followup),
+		..body.clone()
+	}
 }
 
 /// Decides what to announce to one commander.
@@ -652,7 +704,7 @@ impl Policy {
 		Ok(commands)
 	}
 
-	fn contextual_payload(&mut self, event: &edd_events::JournalEvent) -> serde_json::Value {
+	fn contextual_payload(&mut self, event: &JournalEvent) -> serde_json::Value {
 		let mut payload = event.payload.clone();
 		let address = event.system_address.clone().or_else(|| {
 			payload.get("SystemAddress").and_then(|v| {
@@ -797,140 +849,68 @@ impl Policy {
 		Ok(update)
 	}
 
-	#[expect(
-		clippy::too_many_lines,
-		reason = "each event applies one ordered policy transition"
-	)]
-	fn event_update(&mut self, event: &edd_events::JournalEvent, now: u64) -> Result<Update> {
+	fn event_update(&mut self, event: &JournalEvent, now: u64) -> Result<Update> {
 		let mut update = Update::default();
 		let cutoff = self.cutoff.context("event received before stream ready")?;
-		if event.replay
-			|| event.sequence <= cutoff
-			|| event
-				.payload
-				.get("event")
-				.and_then(serde_json::Value::as_str)
-				!= Some(event.kind.as_str())
-			|| event.id.is_empty()
-			|| event.id.len() > 256
-		{
-			return Ok(update);
-		}
-		if !self.seen.remember(&event.id) {
+		let is_news = event.sequence > cutoff && is_live_and_complete(event);
+		if !is_news || !self.seen.remember(&event.id) {
 			return Ok(update);
 		}
 		self.observe_cargo(&event.kind, &event.payload);
-		let previous_system = self.system_address.clone();
-		let mut payload = self.contextual_payload(event);
-		if previous_system != self.system_address
-			|| SYSTEM_CONTEXT_EVENTS.contains(&event.kind.as_str())
-		{
-			self.scoring.clear();
-			update.reset_continuation = true;
-			update.snapshot_keys = Some(BTreeSet::new());
-		}
-		self.scoring
-			.set_material_target(self.args.material.as_deref());
-		let observation = self.scoring.observe(&payload);
-		update.scoring_keys = Some(if self.args.no_exploration {
-			BTreeSet::new()
-		} else {
-			self.scoring.eligible_keys().into_iter().collect()
-		});
-		if let Some(observation) = &observation
-			&& payload.get("BodyName").is_none()
-			&& let Some(name) = self
-				.scoring
-				.evidence(observation.body_id)
-				.and_then(|e| e.name.as_ref())
-		{
-			payload["BodyName"] = serde_json::json!(name);
-		}
+		let mut payload = self.enter_system(event, &mut update);
+		let scored = self.score(&mut payload, &mut update);
 		if !self.args.events.contains(&event.kind) {
 			return Ok(update);
 		}
-		let Some(mut narration) = edd_event_narration::narrate_with(
-			&payload,
-			&NarrationOptions {
-				load_tonnes: NonZeroU64::new(
-					self.cargo_capacity
-						.unwrap_or(self.args.construction_load_tonnes),
-				),
-				mining_locations: self.args.material.is_some(),
-			},
-		) else {
+		let Some(mut narration) = self.narrate(&payload) else {
 			return Ok(update);
 		};
-		if event.kind == "Scan"
-			&& !self.new_scan(&narration.text)
-			&& observation.as_ref().is_none_or(|o| o.alerts.is_empty())
-		{
+		let has_alerts = scored
+			.as_ref()
+			.is_some_and(|scored| !scored.alerts.is_empty());
+		if event.kind == "Scan" && !self.new_scan(&narration.text) && !has_alerts {
 			return Ok(update);
 		}
+
 		let mut body = body_message(
 			&payload,
 			self.system_address.as_deref(),
 			&safe_text(&narration.text),
 		);
-		let freshness = self.freshness(now);
-		let mut priority = false;
-		let mut scoring_key = None;
-		let mut scoring_expiry = u64::MAX;
-		if let Some(observation) = observation {
-			if self.args.score_details {
-				update.assessment = Some((
-					observation.body_id,
-					serde_json::to_string(&observation.assessment)?,
-				));
-			}
-			let fresh = observation
-				.required_times
-				.iter()
-				.all(|time| timestamp(time.as_deref()).is_some_and(|at| freshness.is_news(at)));
-			if !self.args.no_exploration && fresh && !observation.alerts.is_empty() {
-				priority = true;
-				scoring_expiry = observation
-					.required_times
-					.iter()
-					.filter_map(|time| timestamp(time.as_deref()))
-					.min()
-					.map_or(u64::MAX, |oldest| freshness.expiry(oldest));
-				scoring_key = Some(observation.eligibility_key.clone());
-				decorate_score_alerts(
-					&payload,
-					&mut narration,
-					&mut body,
-					&observation.alerts,
-					self.system_address.as_deref(),
-				);
-				self.scoring
-					.acknowledge(observation.body_id, &observation.alerts);
-			}
+		if let Some(scored) = &scored
+			&& self.args.score_details
+		{
+			update.assessment = Some((scored.body_id, serde_json::to_string(&scored.assessment)?));
 		}
+		let freshness = self.freshness(now);
+		let alert = scored
+			.filter(|scored| !self.args.no_exploration && is_fresh(scored, freshness))
+			.map(|scored| self.raise_alert(scored, freshness, &payload, &mut narration, &mut body));
+
 		let (speech, suppression) = match timestamp(event.observed_at.as_deref()) {
-			Some(observed) if freshness.is_news(observed) => (
-				Some(Utterance {
-					id: event.id.clone(),
-					text: safe_text(&edd_event_narration::speech_text(&payload, &narration)),
-					observed_at_unix: observed,
-					expires_at: freshness.expiry(observed).min(scoring_expiry),
-					eligibility_key: scoring_key,
-					priority,
-					body: body.clone().map(|mut body| {
-						body.followup = safe_text(&edd_event_narration::speech_text(
-							&payload,
-							&edd_event_narration::Narration {
-								kind: narration.kind.clone(),
-								text: body.followup,
-							},
-						));
-						body
-					}),
-				}),
-				None,
-			),
-			Some(_) => (None, Some("historical_stale_or_future_timestamp")),
 			None => (None, Some("missing_or_invalid_timestamp")),
+			Some(observed) if !freshness.is_news(observed) => {
+				(None, Some("historical_stale_or_future_timestamp"))
+			}
+			Some(observed) => {
+				let mut speech = Utterance {
+					id: event.id.clone(),
+					text: spoken(&payload, &narration),
+					observed_at_unix: observed,
+					expires_at: freshness.expiry(observed),
+					eligibility_key: None,
+					priority: false,
+					body: body
+						.as_ref()
+						.map(|body| spoken_body(&payload, &narration, body)),
+				};
+				if let Some(alert) = alert {
+					speech.priority = true;
+					speech.expires_at = speech.expires_at.min(alert.expires_at);
+					speech.eligibility_key = Some(alert.key);
+				}
+				(Some(speech), None)
+			}
 		};
 		update.observations.push(Observation {
 			kind: narration.kind,
@@ -940,6 +920,79 @@ impl Policy {
 			suppression,
 		});
 		Ok(update)
+	}
+
+	/// Notes where the event happened. Returns its payload, with the system filled in if the
+	/// game left it out. In another system, the scores and alerts from before are over.
+	fn enter_system(&mut self, event: &JournalEvent, update: &mut Update) -> serde_json::Value {
+		let previous = self.system_address.clone();
+		let payload = self.contextual_payload(event);
+		if previous != self.system_address || SYSTEM_CONTEXT_EVENTS.contains(&event.kind.as_str()) {
+			self.scoring.clear();
+			update.reset_continuation = true;
+			update.snapshot_keys = Some(BTreeSet::new());
+		}
+		payload
+	}
+
+	/// Scores the body that the event is about, if there is one. Gives the payload the name
+	/// of the body if an earlier event told it.
+	fn score(&mut self, payload: &mut serde_json::Value, update: &mut Update) -> Option<Scored> {
+		self.scoring
+			.set_material_target(self.args.material.as_deref());
+		let scored = self.scoring.observe(payload);
+		update.scoring_keys = Some(if self.args.no_exploration {
+			BTreeSet::new()
+		} else {
+			self.scoring.eligible_keys().into_iter().collect()
+		});
+		if let Some(scored) = &scored
+			&& payload.get("BodyName").is_none()
+			&& let Some(evidence) = self.scoring.evidence(scored.body_id)
+			&& let Some(name) = &evidence.name
+		{
+			payload["BodyName"] = serde_json::json!(name);
+		}
+		scored
+	}
+
+	fn narrate(&self, payload: &serde_json::Value) -> Option<Narration> {
+		let load = self
+			.cargo_capacity
+			.unwrap_or(self.args.construction_load_tonnes);
+		let options = NarrationOptions {
+			load_tonnes: NonZeroU64::new(load),
+			mining_locations: self.args.material.is_some(),
+		};
+		edd_event_narration::narrate_with(payload, &options)
+	}
+
+	/// Puts the alerts of a body into the texts, and marks them as told.
+	fn raise_alert(
+		&mut self,
+		scored: Scored,
+		freshness: Freshness,
+		payload: &serde_json::Value,
+		narration: &mut Narration,
+		body: &mut Option<BodyMessage>,
+	) -> RaisedAlert {
+		decorate_score_alerts(
+			payload,
+			narration,
+			body,
+			&scored.alerts,
+			self.system_address.as_deref(),
+		);
+		self.scoring.acknowledge(scored.body_id, &scored.alerts);
+		let oldest = scored
+			.required_times
+			.iter()
+			.filter_map(|time| timestamp(time.as_deref()))
+			.min();
+		RaisedAlert {
+			key: scored.eligibility_key,
+			expires_at: oldest.map_or(u64::MAX, |oldest| freshness.expiry(oldest)),
+		}
 	}
 
 	fn snapshot_update(
@@ -1153,7 +1206,7 @@ mod tests {
 	#[test]
 	fn signal_labels_follow_live_system_context_and_clear_on_departure() {
 		let mut session = Session::new();
-		let mut event = edd_events::JournalEvent {
+		let mut event = JournalEvent {
 			id: "test".into(),
 			sequence: 1,
 			kind: "FSDJump".into(),
@@ -1240,7 +1293,7 @@ mod tests {
 			latest_sequence: 10,
 		};
 		session.update(&ready, 100).unwrap();
-		let mut loadout = edd_events::JournalEvent {
+		let mut loadout = JournalEvent {
 			id: "loadout-11".into(),
 			sequence: 11,
 			kind: "Loadout".into(),
@@ -1250,7 +1303,7 @@ mod tests {
 			payload: serde_json::json!({"event":"Loadout", "CargoCapacity":784}),
 			replay: true,
 		};
-		let mut capacity_after = |event: &edd_events::JournalEvent| {
+		let mut capacity_after = |event: &JournalEvent| {
 			let event = event.clone();
 			session
 				.update(&StreamMessage::Event { event }, 100)
@@ -1305,7 +1358,7 @@ mod tests {
 		};
 		let event = |sequence: u64, address: &str, at: &str, payload: serde_json::Value| {
 			StreamMessage::Event {
-				event: edd_events::JournalEvent {
+				event: JournalEvent {
 					id: sequence.to_string(),
 					sequence,
 					kind: payload["event"].as_str().unwrap().into(),

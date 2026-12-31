@@ -21,15 +21,27 @@ fn failure(
 		context,
 	)
 }
-/// Reads one system from parsed EDSM responses.
+/// Combines two EDSM responses about a system that are already parsed.
 ///
-/// Compatibility for already allocated Values. A caller that discarded raw duplicate keys
-/// cannot recover that evidence here; use `read_edsm_pair` for raw duplicate-key
-/// validation and its bounded response/digest evidence.
+/// `system` is the response about the system itself, and `bodies` the one with its
+/// bodies. The position only comes from `system`, and the bodies only from `bodies`.
+/// `context` is copied into failures of either.
+///
+/// The two must be about the same system: at least one of the numbers `id64` and `id` is
+/// in both, no number differs, and the names are equal.
+///
+/// Prefer [`read_edsm_pair`], which starts from the raw responses. A [`Value`] has lost
+/// the first one of two equal keys, so this function can't notice a contradiction there.
+/// It doesn't limit the size of the input either.
 ///
 /// # Errors
 ///
-/// Returns an error if the source system or body record is invalid or cannot be normalized.
+/// Returns a failure if a response is not an object, a field has an impossible value, or
+/// the responses don't belong together. [`SourceFailure::stage`] says which response is
+/// at fault. It is [`FailureStage::PairedIdentity`] if they don't belong together.
+///
+/// So an empty answer is an error too: an empty array is not an object, and an empty
+/// object has no number in common with the other response.
 pub fn edsm_system_checked(
 	system: &Value,
 	bodies: &Value,
@@ -135,15 +147,23 @@ pub fn edsm_system_checked(
 	Ok(observation)
 }
 
+/// What the caller knows about each of two EDSM responses.
 #[derive(Debug, Clone, Default)]
 pub struct EdsmPairContext {
+	/// About the response with the system itself.
 	pub public_system: ArtifactContext,
+	/// About the response with the bodies.
 	pub bodies: ArtifactContext,
 }
+/// A system from two EDSM responses, with the digests of both.
 #[derive(Debug)]
 pub struct EdsmPair {
+	/// The system with its bodies.
 	pub observation: SystemObservation,
+	/// The digest of the response about the system itself, over all bytes that the reader
+	/// gave.
 	pub public_system_json_sha256: SourceDigest,
+	/// The digest of the response with the bodies, over all bytes that the reader gave.
 	pub bodies_json_sha256: SourceDigest,
 }
 fn read_json(
@@ -202,12 +222,21 @@ fn read_json(
 	})?;
 	Ok((value, bytes))
 }
-/// Both wrapper readers are finite and fully consumed; no network or hidden IO.
+/// Reads two EDSM responses about one system, and combines them.
+///
+/// `public_system` is the response of EDSM's `/api-v1/system` about the system itself.
+/// `edd-importer` asks for it with `showId=1` and `showCoordinates=1`, so that it has the
+/// numbers and the position. `bodies` is the response of `/api-system-v1/bodies`.
+///
+/// Both are decompressed. Each is read to its end and may have up to `max_record_bytes`,
+/// from 1 to [`MAX_RECORD_BYTES`]. [`edsm_system_checked`] says how they are combined and
+/// when they belong together.
 ///
 /// # Errors
 ///
-/// Returns an error if either input cannot be read or parsed within its limits, or their
-/// identities conflict.
+/// Returns a failure if a response can't be read, is too long, is not valid JSON or has a
+/// key twice, and in all cases of [`edsm_system_checked`]. `bodies` is not read at all if
+/// `public_system` is not a valid JSON object.
 pub fn read_edsm_pair(
 	public_system: &mut impl Read,
 	bodies: &mut impl Read,

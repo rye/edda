@@ -1,4 +1,130 @@
-//! Bounded public-source framing and normalization. No network or database access.
+//! Reads star systems from two public data sources, and says how far they can be relied
+//! on.
+//!
+//! Programs of Elite Dangerous players report what the players see, and websites publish
+//! it. This crate reads what two of them give out:
+//!
+//! - *Spansh* publishes a dump: one file with a JSON array of systems, each with its
+//!   bodies.
+//! - *EDSM* answers requests for one system. It takes two responses: one about the system
+//!   itself, such as its position, and one with its bodies.
+//!
+//! Both are turned into the same type, [`SystemObservation`] of the crate `edd-domain`:
+//! one system with its bodies, as one source reported it. The names and units are always
+//! the same.
+//!
+//! Nothing here downloads, decompresses or stores anything. The caller opens the file or
+//! response and passes a reader with the plain JSON.
+//!
+//! # Terms
+//!
+//! - A *record* is one JSON object that describes a system: an element of the Spansh
+//!   array, or one of the two EDSM responses.
+//! - An *artifact* is the file or response that a record came from.
+//! - An *adapter* is the part of this crate that reads one source: see [`AdapterKind`].
+//! - To *normalize* a record is to turn it into a [`SystemObservation`]. The *revision*
+//!   of that is a number that grows when the rules change: see [`normalizer_revision`].
+//!
+//! # Which function to call
+//!
+//! | Input | Function |
+//! | --- | --- |
+//! | A Spansh dump, stopping at the first bad record | [`stream_spansh_checked`] |
+//! | A Spansh dump, setting a few bad records aside | [`stream_spansh_quarantined`] |
+//! | Two EDSM responses | [`read_edsm_pair`] |
+//! | One JSON record of any source, only to parse it safely | [`parse_public_json_record`] |
+//!
+//! [`stream_spansh`] and [`edsm_system`] do the same with less information about
+//! failures. [`edsm_system_checked`] and [`edsm_system`] take JSON that is already
+//! parsed.
+//!
+//! To read data, you need only these functions with the types that they take and return,
+//! and [`SourceFailure`]. Most of the other types describe a source: see
+//! [`SourceCapabilities`].
+//!
+//! ```
+//! use edd_sources::{
+//!     ArtifactContext, DEFAULT_MAX_RECORD_BYTES, QuarantineLimits, SourceRecord,
+//!     stream_spansh_quarantined,
+//! };
+//!
+//! let dump = br#"[
+//!     {"id64": 1, "name": "Example A", "coords": {"x": 1, "y": 2, "z": 3}, "bodies": []},
+//!     {"id64": 2, "name": "Example B", "coords": "nowhere"},
+//!     {"id64": 3, "name": "Example C"}
+//! ]"#;
+//! let mut systems = Vec::new();
+//! let mut faults = Vec::new();
+//! let report = stream_spansh_quarantined(
+//!     &mut dump.as_slice(),
+//!     DEFAULT_MAX_RECORD_BYTES,
+//!     &ArtifactContext::default(),
+//!     QuarantineLimits { max_records: 10, max_diagnostic_bytes: 10_000 },
+//!     |record| {
+//!         match record {
+//!             SourceRecord::Accepted(system) => systems.push(system),
+//!             SourceRecord::Quarantined(fault) => faults.push(fault),
+//!         }
+//!         Ok::<_, std::convert::Infallible>(())
+//!     },
+//! )?;
+//! assert_eq!((report.seen, report.accepted, report.quarantined), (3, 2, 1));
+//! assert_eq!(faults[0].record_ordinal, Some(2));
+//!
+//! // Example A has no bodies, and nobody said anything about those of Example C.
+//! assert_eq!(systems[0].bodies.as_ref().map(Vec::len), Some(0));
+//! assert!(systems[1].bodies.is_none());
+//! assert!(systems[1].position_ly.is_none());
+//! # Ok::<_, edd_sources::StreamFailure<std::convert::Infallible>>(())
+//! ```
+//!
+//! # What a normalized system contains
+//!
+//! | Field | Source |
+//! | --- | --- |
+//! | `system_address`, `body_address` | `id64`: the game's own number |
+//! | `provider_id` | `id`: the source's number, which means nothing elsewhere. For EDSM only from the response with the bodies. |
+//! | `game_body_id` | `bodyId`: the game's number of the body in its system |
+//! | `position_ly` | `coords`, in light-years from Sol. For EDSM only from the response about the system. |
+//! | `material_percent` | `materials`, with the names in lower case |
+//! | `surface_temperature_k` | `surfaceTemperature`, in kelvins |
+//! | `arrival_distance_ls` | `distanceToArrival` of EDSM. For Spansh it is always `None`: see [`ArrivalUnitEvidence`]. |
+//! | `observed_at` of a body | `updateTime` |
+//! | `observed_at` of a system | `date` of Spansh. For EDSM it is always `None`: see [`TimestampPolicy`]. |
+//!
+//! `provider` is `spansh` or `edsm`. Other text is as the source spells it. Times are
+//! copied as text and not checked. `None` means that the source left the value out or
+//! wrote `null`, unless the table says otherwise. An empty list or map in the source
+//! stays empty.
+//!
+//! Fields that aren't normalized are ignored. A normalized field with the wrong type or
+//! an impossible value, such as a percentage above 100, makes the whole record invalid.
+//! So does a missing name of a system or body.
+//!
+//! # What may be done with the data
+//!
+//! The data was collected by others, and this crate doesn't vouch for it. A file can be
+//! incomplete or old, and a system that it lacks can still exist. The terms of the
+//! sources haven't been checked either, so nothing here permits passing the data on.
+//! [`SourceCapabilities`] states all this in a form that can be stored beside the data.
+//!
+//! # Failures
+//!
+//! A [`SourceFailure`] says what is wrong and where, but never quotes the input, so it
+//! can be logged. Reading stops at the first failure, and the systems before it have
+//! already been given to the caller. Only [`stream_spansh_quarantined`] goes on, and only
+//! after the records that [`SourceRecord::Quarantined`] describes.
+//!
+//! # Other crates
+//!
+//! `edd-importer` uses the adapters to fill the material catalog, the database schema
+//! `edda_catalog`.
+//! `edd-eddn` and `edd-galaxy-sync` use only [`parse_public_json_record`] and its limits.
+//! The database of the whole galaxy is not filled from here: `edd-galaxy-model` reads the
+//! same dumps for it, with many more fields. It also keeps `distanceToArrival`, which
+//! this crate leaves out: see [`ArrivalUnitEvidence::SpanshUnitConflictValueOmitted`].
+//!
+//! [`SystemObservation`]: edd_domain::SystemObservation
 use anyhow::{Context, Result, bail, ensure};
 use edd_domain::{
 	ArrivalDistanceLs, BodyObservation, GameBodyId, MaterialPercent, PositionLy, SystemObservation,
@@ -7,9 +133,24 @@ use edd_domain::{
 use serde_json::Value;
 use std::{collections::BTreeMap, io::Read};
 
+/// A good value for the `max_record_bytes` of the readers: 16 MiB.
+///
+/// The importer uses it unless it is told otherwise. The readers accept up to
+/// [`MAX_RECORD_BYTES`].
 pub const DEFAULT_MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
+/// The current revision of normalizing Spansh records: see [`normalizer_revision`].
 pub const SPANSH_NORMALIZER_REVISION: u32 = 4;
+/// The current revision of normalizing EDSM responses: see [`normalizer_revision`].
 pub const EDSM_NORMALIZER_REVISION: u32 = 5;
+/// The current revision of the rules by which an adapter normalizes its records.
+///
+/// It is stored with everything that is prepared from a source, so that a result from
+/// earlier rules can be recognized and replaced. Each adapter counts for itself, so the
+/// revisions of two sources can't be compared.
+///
+/// `None` for [`AdapterKind::Unknown`], which normalizes nothing.
+// Raise a revision when a record would give another result than before, or when records
+// are refused that were accepted.
 #[must_use]
 pub fn normalizer_revision(adapter: AdapterKind) -> Option<u32> {
 	match adapter {
@@ -37,15 +178,25 @@ pub use framing::{
 	stream_spansh_quarantined,
 };
 
-/// Decode a bounded raw public record without discarding duplicate object keys.
+/// Parses one JSON record of any public source, and refuses it if a key is there twice.
 ///
-/// Chunk retention needs the complete provider object, including unknown fields, while
-/// sharing the strict ambiguity checks used by normalized adapters.
+/// `serde_json` alone keeps only the last of two values with the same key, so a wrong or
+/// contradictory first value would go unnoticed. Here that is an error, in nested objects
+/// too. Two spellings of one key, such as `id` and `\u0069d`, are the same key.
+///
+/// The result is the whole value with all fields, and need not be an object. Nothing is
+/// normalized.
 ///
 /// # Errors
 ///
-/// Returns an error if the record violates JSON, duplicate-key, or configured resource
-/// limits.
+/// Returns an error in these cases. The message doesn't quote the record.
+///
+/// - `max_bytes` is 0 or above [`MAX_RECORD_BYTES`], or the record is longer than
+///   `max_bytes`.
+/// - The record is not valid JSON, or something follows it.
+/// - An object has a key twice.
+/// - There are more keys than [`MAX_KEYS_PER_OBJECT`] or [`MAX_KEYS_PER_RECORD`] allow,
+///   or lists and objects are nested more than 128 deep.
 pub fn parse_public_json_record(raw: &[u8], max_bytes: usize) -> Result<Value> {
 	ensure!(
 		max_bytes > 0 && max_bytes <= MAX_RECORD_BYTES && raw.len() <= max_bytes,
@@ -62,13 +213,15 @@ pub fn parse_public_json_record(raw: &[u8], max_bytes: usize) -> Result<Value> {
 mod edsm;
 pub use edsm::{EdsmPair, EdsmPairContext, edsm_system_checked, read_edsm_pair};
 
-/// Compatibility wrapper; typed callers can distinguish source and consumer
-/// failures with `stream_spansh_checked` without losing the original callback value.
+/// Like [`stream_spansh_checked`], with [`anyhow`] errors and without an
+/// [`ArtifactContext`].
+///
+/// If the input is at fault, the error can be downcast to [`SourceFailure`]. If `accept`
+/// failed, the error is the one that it returned, with the context `consumer_rejected`.
 ///
 /// # Errors
 ///
-/// Returns an error if the stream cannot be read within its bounds, a record is invalid, or
-/// the callback fails.
+/// Returns an error in the same cases as [`stream_spansh_checked`].
 pub fn stream_spansh(
 	input: &mut impl Read,
 	max_record_bytes: usize,
@@ -81,15 +234,12 @@ pub fn stream_spansh(
 	}
 }
 
-/// Reads one system from parsed EDSM responses, without details of their source.
-///
-/// EDSM body response is a single bounded system wrapper. Coordinates come from the
-/// separate public EDSM system response, never a private journal row. This Value
-/// compatibility API cannot attest raw duplicate-key validation.
+/// Like [`edsm_system_checked`], with [`anyhow`] errors and without an
+/// [`ArtifactContext`].
 ///
 /// # Errors
 ///
-/// Returns an error if the source system or body record is invalid or cannot be normalized.
+/// Returns a [`SourceFailure`] in the same cases as [`edsm_system_checked`].
 pub fn edsm_system(system_json: &Value, bodies_json: &Value) -> Result<SystemObservation> {
 	Ok(edsm_system_checked(
 		system_json,

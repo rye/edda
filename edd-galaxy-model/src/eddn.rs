@@ -1,4 +1,56 @@
-//! EDDN messages.
+//! Reads the messages of EDDN, the network on which players' programs share what they
+//! see.
+//!
+//! A message is a JSON object, called an *envelope*, with three parts. `$schemaRef` names
+//! the kind of message. `header` says which program sent it and for which version of the
+//! game. `message` has the facts, often an event of the game's journal. [`read`] turns it
+//! into a [`Message`].
+//!
+//! The programs send what the game wrote on somebody's computer. So the times are of that
+//! computer, and a program can make mistakes, for example attach the wrong system.
+//! [`read`] doesn't accept a message whose address, name and position contradict each
+//! other.
+//!
+//! | Schema | What it gives |
+//! | --- | --- |
+//! | `journal/1`, events `FSDJump`, `Location` and `CarrierJump` | Society, factions and powers, and the station if the sender was docked |
+//! | `journal/1`, event `Docked` | The station |
+//! | `journal/1`, event `Scan` | A body with its rings. For a ring or belt cluster only the bodies above it. |
+//! | `journal/1`, event `SAASignalsFound`, and `fssbodysignals/1` | Signals of a body or ring |
+//! | `scanbarycentre/1` | The orbit of a barycenter |
+//! | `fssdiscoveryscan/1`, `fssallbodiesfound/1` | The number of bodies |
+//! | `fsssignaldiscovered/1` | Signals and carriers in space |
+//! | `navroute/1` | The systems of a route, with the class of their stars |
+//! | `approachsettlement/1` | A settlement, or something else on the ground with a market ID |
+//! | `scanorganic/1` | A species |
+//! | `codexentry/1` | An entry of the codex |
+//! | `navbeaconscan/1` | Only that somebody was in the system |
+//! | `commodity/3`, `outfitting/2`, `outfitting/3`, `shipyard/2` | [`Message::Station`] with the name of the system |
+//! | `fcmaterials_journal/1`, `fcmaterials_capi/1`, `dockinggranted/1`, `dockingdenied/1` | [`Message::Station`] without it |
+//!
+//! ```
+//! use edd_galaxy_model::eddn::{self, Message};
+//!
+//! let envelope = br#"{
+//!     "$schemaRef": "https://eddn.edcd.io/schemas/fssdiscoveryscan/1",
+//!     "header": {"gameversion": "4.1.0.0", "uploaderID": "somebody"},
+//!     "message": {
+//!         "timestamp": "2026-01-02T03:04:05Z",
+//!         "event": "FSSDiscoveryScan",
+//!         "SystemName": "Col 359 Sector IL-V c3-9",
+//!         "SystemAddress": 2557351138058,
+//!         "StarPos": [-251.25, 130.75, 294.6875],
+//!         "BodyCount": 12,
+//!         "NonBodyCount": 3
+//!     }
+//! }"#;
+//! match eddn::read(envelope)? {
+//!     Message::Systems(reports) => assert_eq!(reports[0].body_count, Some(12)),
+//!     Message::Station { station, .. } => println!("only about station {}", station.id),
+//!     Message::Nothing(reason) => println!("ignored: {reason}"),
+//! }
+//! # Ok::<_, anyhow::Error>(())
+//! ```
 use crate::{
 	address::{SystemAddress, is_body_id},
 	names::{Naming, address_of, naming},
@@ -25,27 +77,80 @@ use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a message says.
+///
+/// To merge a [`Message::Station`], find the address of its system and make a report. How
+/// to find it depends on what the message has:
+///
+/// - The name of the system: look for the system with that name.
+/// - No name: look up where the station was last. If the station can move, the report
+///   doesn't prove that anybody is in that system now, so set another [`Witness`].
+///
+/// ```
+/// use edd_galaxy_model::{
+///     address::SystemAddress,
+///     report::{Source, StationReport, SystemReport, Unmapped, Witness, can_move},
+///     vocabulary::Code,
+/// };
+///
+/// /// `is_named` tells whether the message had the name of the system.
+/// fn report_of(
+///     address: SystemAddress,
+///     is_named: bool,
+///     station: StationReport,
+///     unmapped: Vec<Unmapped>,
+/// ) -> SystemReport {
+///     let mut report = SystemReport::new(address, Source::Eddn, station.observed_at);
+///     if !is_named {
+///         // The type can also come from an earlier report about the station.
+///         let kind = station.kind.as_ref().and_then(Code::known);
+///         report.witness = Witness::AtStation { can_move: can_move(kind) };
+///     }
+///     report.place_is_hearsay = true;
+///     report.stations.push(station);
+///     report.unmapped = unmapped;
+///     report
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
+	/// Facts about systems, usually about one.
+	///
+	/// A route has a report for each system on it, in the order of the route, and can be
+	/// empty.
 	Systems(Vec<SystemReport>),
-	/// A station in a system that the message only names, or does not name at all.
-	/// Then only the station's ID says where it is.
+	/// A station in a system that the message only names, or does not name at all. See
+	/// [`Message`] for what to do with it.
 	Station {
+		/// The name of the system, which is not always unique. Lists of goods, modules
+		/// and ships have it. The messages about requests to dock and about the bar of a
+		/// carrier don't.
 		system: Option<Box<str>>,
+		/// What the message says about the station.
 		station: Box<StationReport>,
+		/// What the message has and the model has no place for.
 		unmapped: Vec<Unmapped>,
 	},
-	/// The message has nothing for the model, for the reason given.
+	/// The message has nothing for the model, for the reason given. That is not an error.
+	///
+	/// The reasons are, for example, [`TEST`], [`MISPLACED`], [`UNKNOWN_SCHEMA`] and
+	/// [`UNKNOWN_EVENT`]. Another one is that the message is from the *legacy* version of
+	/// the game, whose galaxy is not the one that this model describes: see [`is_live`].
 	Nothing(&'static str),
 }
 
 /// Why a message has [`Message::Nothing`]: senders mark it as a test.
 pub const TEST: &str = "a test message";
-/// A signal list whose system name or position contradicts its address.
+/// Why a message has [`Message::Nothing`]: it lists signals, and its system's name or
+/// position contradicts the address.
+///
+/// Programs can attach the system that the player just left. Then nobody can say where
+/// the signals are.
 pub const MISPLACED: &str = "a signal list attached to the wrong system";
-/// The model does not know the schema. New kinds of messages show up here first.
+/// Why a message has [`Message::Nothing`]: the model does not know the schema. New kinds
+/// of messages show up here first.
 pub const UNKNOWN_SCHEMA: &str = "an unknown schema";
-/// The model reads no journal message of its event.
+/// Why a message has [`Message::Nothing`]: it is an event of the journal that the model
+/// does not read.
 pub const UNKNOWN_EVENT: &str = "an event without facts for the model";
 
 #[derive(Deserialize)]
@@ -393,8 +498,13 @@ impl<'de: 'a, 'a> Deserialize<'de> for RawModule<'a> {
 	}
 }
 
-/// Whether the `gameversion` of a message names the live galaxy, which began with version 4.
-/// Later versions count too: a new one must not stop the reports before Eddington knows it.
+/// Whether the `gameversion` of a message names the live galaxy, which began with version
+/// 4. [`read`] asks this itself.
+///
+/// Later versions count too: a new one must not stop the reports before Eddington knows
+/// it. So does a version that starts with `CAPI-Live-`. Programs write that for facts
+/// from the game's web interface, the CAPI, instead of the journal. An empty or unknown
+/// text is not live.
 #[must_use]
 pub fn is_live(game_version: &str) -> bool {
 	game_version.starts_with("CAPI-Live-")
@@ -407,11 +517,23 @@ pub fn is_live(game_version: &str) -> bool {
 
 /// Reads one message with its envelope.
 ///
+/// What can't be used for this model gives [`Message::Nothing`] with the reason, also a
+/// message without a `gameversion`. Fields that the model has no place for are in
+/// [`Unmapped`].
+///
 /// # Errors
-/// Returns an error if the message is not valid JSON, has a value of the wrong
-/// type, lacks what identifies its subject, is about a body with an impossible
-/// ID, or places a system outside the part of the galaxy that its address names.
-/// Signal lists with contradictory locations give [`Message::Nothing`] with
+///
+/// Returns an error if the message is not valid JSON, has a value of the wrong type or
+/// lacks what identifies its subject, such as the address of the system or the ID of the
+/// body. A [`Message::Station`] needs a market ID instead. It also returns an error if a
+/// value is impossible, for example:
+///
+/// - the time is before the game came out, or more than a day in the future
+/// - the position is outside the part of the galaxy that the address names, or the name
+///   is that of another system
+/// - no body can have the ID
+///
+/// For messages that list signals, a contradiction about the place is no error but gives
 /// [`MISPLACED`].
 pub fn read(envelope: &[u8]) -> Result<Message> {
 	let envelope: Envelope<'_> = serde_json::from_slice(envelope)?;
@@ -468,11 +590,17 @@ pub fn read(envelope: &[u8]) -> Result<Message> {
 	read().with_context(|| schema.to_owned())
 }
 
-/// The parts of an envelope that [`read`] uses, without who sent it. Equal
-/// messages give equal text, whoever passed them on.
+/// The parts of an envelope that [`read`] uses, without who sent it.
+///
+/// The result is an envelope that [`read`] can read again. Use it to keep a message
+/// without the ID of its sender, or to recognize a message that arrives twice: the same
+/// message gives the same text, whoever sent it. The fields must be written in the same
+/// way and order for that.
 ///
 /// # Errors
-/// Returns an error if this is not the envelope of a message.
+///
+/// Returns an error if this is not the envelope of a message. The message itself is not
+/// checked.
 pub fn without_sender(envelope: &[u8]) -> Result<String> {
 	let envelope: Envelope<'_> = serde_json::from_slice(envelope)?;
 	let schema = serde_json::to_string(&*envelope.schema)?;

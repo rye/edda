@@ -6,7 +6,10 @@ use serde_json::Value;
 use smallvec::SmallVec;
 use std::{borrow::Cow, collections::HashSet};
 
+/// The most keys that one JSON object of a record may have, without those of nested
+/// objects.
 pub const MAX_KEYS_PER_OBJECT: usize = 65_536;
+/// The most keys that all JSON objects of a record may have together.
 pub const MAX_KEYS_PER_RECORD: usize = 1_000_000;
 const MAX_NESTING: usize = 128;
 

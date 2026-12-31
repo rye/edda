@@ -1,10 +1,17 @@
-//! Reads galaxy data from standard input, one JSON object per line, and reports
-//! what the model makes of it. Nothing is stored.
+//! Reads galaxy data from standard input, one JSON object per line, and reports what the
+//! model makes of it.
+//!
+//! Use it to see whether messages or a dump can be read, and what they have that the
+//! model lacks: errors, messages without facts, values that no vocabulary has, and
+//! unmapped fields. Nothing is stored.
 //!
 //! ```text
 //! pigz -dc galaxy.json.gz | eddington galaxy-survey spansh
 //! pigz -dc messages.jsonl.gz | eddington galaxy-survey eddn
 //! ```
+//!
+//! A whole dump of Spansh works as it is: the lines with only a bracket are skipped, and
+//! so is the comma after a record.
 use crate::{
 	address::SystemAddress,
 	eddn::{self, Message},
@@ -229,11 +236,16 @@ fn batches(input: &mut impl BufRead, mut send: impl FnMut(Vec<u8>) -> Result<()>
 	}
 }
 
-/// Runs the galaxy survey command line, which blocks until standard input ends.
-/// `input` is the whole command line, including the program name.
+/// Runs the command `eddington galaxy-survey`, which blocks until standard input ends.
+///
+/// `input` is the whole command line, including the program name. The argument after that
+/// is `spansh`, `eddn` or `--help`. The result goes to standard output. Lines that can't
+/// be read are counted in it, and are not an error of the command.
 ///
 /// # Errors
-/// Returns an error if the selected command fails.
+///
+/// Returns an error for example if the argument is missing or unknown, or if standard
+/// input can't be read.
 pub fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let source = input.into_iter().nth(1);
 	let read = match source.as_deref().and_then(std::ffi::OsStr::to_str) {

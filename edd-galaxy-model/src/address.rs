@@ -1,19 +1,35 @@
-//! What a system address says about the system it names.
+//! What a system's address says about where the system is.
 //!
-//! An address is not a serial number. Its bits place the system in a cube of
-//! the galaxy, and the generated part of most system names spells the same
-//! bits. From the lowest bit:
+//! An address is not a serial number. Its bits place the system in a cube of the galaxy,
+//! and the generated part of most system names spells the same bits: see
+//! [`names`](crate::names). From the lowest bit:
 //!
-//! | Bits | Meaning |
+//! | How many bits | Meaning |
 //! | --- | --- |
-//! | 3 | Cube size `s`: the cube's edge is `10 * 2^s` light-years |
-//! | `7 - s`, then 7 | Cube and sector along z |
-//! | `7 - s`, then 6 | Cube and sector along y |
-//! | `7 - s`, then 7 | Cube and sector along x |
-//! | the rest, up to bit 55 | Number of the system in its cube |
-//! | 9, from bit 55 | Body ID, zero for the system itself |
+//! | 3 | Size class `s` of the cube: its edge is `10 * 2^s` light-years |
+//! | `7 - s`, then 7 | Cube within its sector, then the sector, along z |
+//! | `7 - s`, then 6 | The same along y |
+//! | `7 - s`, then 7 | The same along x |
+//! | the rest of the lowest 55 | Number of the system in its cube |
+//! | the highest 9 | Body ID, zero for the system itself |
 //!
-//! A sector is 1,280 light-years along each edge.
+//! A [`Sector`] is a cube with an edge of 1,280 light-years, and the largest cube there
+//! is. Cubes of the smaller sizes divide it. Two systems can be near each other and yet
+//! be in cubes of different sizes, so a search around a point has to look at each size.
+//!
+//! Positions are in light-years from Sol along the game's axes x, y and z.
+//!
+//! ```
+//! use edd_galaxy_model::address::SystemAddress;
+//!
+//! let address = SystemAddress::new(2_557_351_138_058).expect("fits an address");
+//! let (cube, number) = address.parts();
+//! assert_eq!((cube.size(), cube.edge_ly(), number), (2, 40.0, 9));
+//! assert!(cube.contains([-251.25, 130.75, 294.6875]));
+//!
+//! let planet = address.body(4).expect("a possible body ID");
+//! assert_eq!(SystemAddress::split_body(planet), (address, 4));
+//! ```
 use std::fmt;
 
 /// The position of sector (0, 0, 0)'s lowest corner, in light-years.
@@ -25,7 +41,7 @@ const SYSTEM_BITS: u32 = 55;
 /// The largest body ID that fits in a body address.
 pub const MAX_BODY_ID: u16 = 511;
 
-/// Whether a body, barycenter or ring can have this ID.
+/// Whether a body, barycenter or ring can have this ID, from 0 to [`MAX_BODY_ID`].
 #[must_use]
 pub fn is_body_id(id: i16) -> bool {
 	u16::try_from(id).is_ok_and(|id| id <= MAX_BODY_ID)
@@ -33,9 +49,10 @@ pub fn is_body_id(id: i16) -> bool {
 /// Bits of the sector number along x, y and z.
 const SECTOR_BITS: [u32; 3] = [7, 6, 7];
 
-/// The address of a star system.
+/// The address of a star system: the number that the game gives it.
 ///
-/// It always fits a signed 64-bit column without changing its value.
+/// The journal calls it `SystemAddress`, and Spansh `id64`. Not every value belongs to a
+/// system that exists. It always fits a signed 64-bit column without changing its value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SystemAddress(u64);
 
@@ -55,7 +72,10 @@ impl Cube {
 		1 << (7 - size)
 	}
 
-	/// Returns `None` for a cube outside the grid that addresses can name.
+	/// The cube with this size class and these numbers: see [`Cube::size`] and
+	/// [`Cube::position`].
+	///
+	/// `None` if it is outside the grid that addresses can name.
 	#[must_use]
 	pub fn new(size: u8, position: [u16; 3]) -> Option<Self> {
 		(size <= 7
@@ -89,11 +109,15 @@ impl Cube {
 		Self::new(size, position)
 	}
 
+	/// The size class from 0 to 7. The edge has `10 * 2^size` light-years: see
+	/// [`Cube::edge_ly`].
 	#[must_use]
 	pub fn size(self) -> u8 {
 		self.size
 	}
 
+	/// The number of the cube along x, y and z, counted in cubes of its size from the
+	/// lowest corner of the grid.
 	#[must_use]
 	pub fn position(self) -> [u16; 3] {
 		self.position
@@ -136,7 +160,11 @@ impl Cube {
 	}
 }
 
-/// A 1,280 light-year cube of the galaxy, by its number along x, y and z.
+/// A cube of 1,280 light-years, by its number along x, y and z from the lowest corner of
+/// the grid.
+///
+/// Many sectors have a known name, with which most generated names of their systems
+/// start: see [`names::sectors`](crate::names::sectors).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Sector(pub [u8; 3]);
 
@@ -157,13 +185,20 @@ impl Sector {
 }
 
 impl SystemAddress {
-	/// Returns `None` if the value has a body ID or more bits than an address.
+	/// Checks a number from a source. `None` if it has more bits than the address of a
+	/// system.
+	///
+	/// That is also so for the address of a body with an ID above 0: see
+	/// [`SystemAddress::split_body`].
 	#[must_use]
 	pub fn new(value: u64) -> Option<Self> {
 		(value >> SYSTEM_BITS == 0).then_some(Self(value))
 	}
 
-	/// Returns `None` if the cube holds no system with so large a number.
+	/// The address of the system with this number in a cube.
+	///
+	/// `None` if the number is too large for an address: the smaller a cube, the fewer
+	/// systems it can have.
 	#[must_use]
 	pub fn from_parts(cube: Cube, number: u64) -> Option<Self> {
 		let mut value = u64::from(cube.size);
@@ -177,6 +212,7 @@ impl SystemAddress {
 		(number < 1 << (SYSTEM_BITS - shift)).then_some(Self(value | (number << shift)))
 	}
 
+	/// The address as the game writes it.
 	#[must_use]
 	pub fn get(self) -> u64 {
 		self.0
@@ -188,7 +224,7 @@ impl SystemAddress {
 		self.0.cast_signed()
 	}
 
-	/// Reads a database column written by [`Self::to_i64`].
+	/// Reads a database column written by [`Self::to_i64`]. `None` as for [`Self::new`].
 	#[must_use]
 	pub fn from_i64(value: i64) -> Option<Self> {
 		Self::new(value.cast_unsigned())
@@ -206,6 +242,10 @@ impl SystemAddress {
 		self.parts().1
 	}
 
+	/// The cube that contains the system, and the number of the system among those of its
+	/// cube.
+	///
+	/// [`SystemAddress::from_parts`] is the reverse.
 	#[must_use]
 	pub fn parts(self) -> (Cube, u64) {
 		let size = (self.0 & 7) as u8;
@@ -224,7 +264,11 @@ impl SystemAddress {
 		(Cube { size, position }, rest)
 	}
 
-	/// The address of one of the system's bodies.
+	/// The address of one of the system's bodies, or `None` if the ID is above
+	/// [`MAX_BODY_ID`].
+	///
+	/// Body 0 has the address of the system. From ID 256 on the result doesn't fit a
+	/// signed 64-bit column.
 	#[must_use]
 	pub fn body(self, body_id: u16) -> Option<u64> {
 		(body_id <= MAX_BODY_ID).then_some(self.0 | (u64::from(body_id) << SYSTEM_BITS))

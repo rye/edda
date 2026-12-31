@@ -8,8 +8,10 @@ use crate::vocabulary::{
 	Vocabulary,
 };
 
-/// Gets each code with its vocabulary. A store replaces new values with codes of
-/// its own, which is why the code can be changed.
+/// A function that gets each code with its vocabulary, and can change the code.
+///
+/// It is implemented for every closure with these parameters, so there is no need to
+/// implement it.
 pub trait Visit: FnMut(&'static Vocabulary, &mut Code) {}
 impl<F: FnMut(&'static Vocabulary, &mut Code)> Visit for F {}
 
@@ -24,6 +26,38 @@ fn each<'a>(
 }
 
 impl SystemReport {
+	/// Calls a function for each coded value in the report, with the vocabulary of the
+	/// value.
+	///
+	/// A store uses it to replace each [`Code::New`] by a [`Code::Known`] with a code of
+	/// its own. The same value can come more than once. What is in
+	/// [`unmapped`](Self::unmapped) has no codes.
+	///
+	/// ```
+	/// use edd_galaxy_model::{
+	///     address::SystemAddress,
+	///     report::{Source, StationReport, SystemReport, Time},
+	///     vocabulary::{Code, FIRST_NEW_CODE, STATION_TYPE, Vocabulary},
+	/// };
+	/// use std::collections::HashMap;
+	///
+	/// let address = SystemAddress::new(2_557_351_138_058).expect("fits an address");
+	/// let mut station = StationReport::new(1, Time::UNIX_EPOCH);
+	/// station.kind = STATION_TYPE.read("Moon Base");
+	/// let mut report = SystemReport::new(address, Source::Spansh, Time::UNIX_EPOCH);
+	/// report.stations.push(station);
+	///
+	/// // A store keeps these in the database.
+	/// let mut added = HashMap::<(&str, Box<str>), i16>::new();
+	/// report.visit_codes(&mut |vocabulary: &'static Vocabulary, code: &mut Code| {
+	///     if let Code::New(spelling) = code {
+	///         let next = FIRST_NEW_CODE + i16::try_from(added.len()).expect("few new values");
+	///         let assigned = *added.entry((vocabulary.name, spelling.clone())).or_insert(next);
+	///         *code = Code::Known(assigned);
+	///     }
+	/// });
+	/// assert_eq!(report.stations[0].kind, Some(Code::Known(FIRST_NEW_CODE)));
+	/// ```
 	pub fn visit_codes(&mut self, visit: &mut impl Visit) {
 		each(visit, &BODY_CLASS, &mut self.star_class);
 		if let Some(society) = &mut self.society {

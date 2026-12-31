@@ -1,4 +1,13 @@
-//! Spansh system records, as in its galaxy dumps.
+//! Reads the systems of Spansh's galaxy dumps.
+//!
+//! A dump is one JSON array with a record for each system. The caller splits it and gives
+//! [`read`] one record at a time. That is easy because each record is on a line of its
+//! own.
+//!
+//! A record sums up what many players reported, so its parts can have different times:
+//! see [`report`](crate::report#groups-of-facts-and-which-one-wins). The report counts as
+//! one from somebody who was in the system: see
+//! [`Witness::InSystem`](crate::report::Witness::InSystem).
 use crate::{
 	address::SystemAddress,
 	names::naming,
@@ -183,11 +192,23 @@ source! {
 	ignore "name", "shipId";
 }
 
-/// Reads one system of a Spansh dump.
+/// Reads one system of a Spansh dump, given as the JSON object alone without a comma
+/// after it.
+///
+/// The name and the position are `None` if the record lacks them. Fields without a place
+/// in the model are in [`SystemReport::unmapped`]. What happens to a time that can't be
+/// right is in [`report`](crate::report#groups-of-facts-and-which-one-wins).
 ///
 /// # Errors
-/// Returns an error if the record is not valid JSON, has a value of the wrong
-/// type, or lacks its address or observation time.
+///
+/// Returns an error if the record is not valid JSON or has a value of the wrong type. It
+/// also does if something can't be identified or dated, for example:
+///
+/// - the system has no `id64` or no `date`
+/// - a body has no `bodyId`, or its `id64` doesn't belong to it
+/// - a station has no `id`, or a ring no name
+/// - a time is not in the format of RFC 3339. A space instead of the `T` is allowed, but
+///   there must be an offset with minutes, such as `Z` or `+00:00`.
 pub fn read(record: &[u8]) -> Result<SystemReport> {
 	let raw: System<'_> = serde_json::from_slice(record)?;
 	let address = raw.address.context("the system has no address")?;

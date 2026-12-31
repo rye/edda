@@ -4,22 +4,44 @@ use crate::{
 };
 use std::io::{self, Read};
 
+/// The most that a caller can allow for one record: 256 MiB.
 pub const MAX_RECORD_BYTES: usize = 256 * 1024 * 1024;
+/// How many invalid records [`stream_spansh_quarantined`] may set aside.
+///
+/// One record more than either limit allows ends the reading with
+/// [`FailureReason::DiagnosticLimit`]. So a dump that is mostly wrong isn't read to its
+/// end.
 #[derive(Debug, Clone, Copy)]
 pub struct QuarantineLimits {
+	/// The most invalid records, from 1 to 1,024.
 	pub max_records: u32,
+	/// The most bytes of all their [`SourceFailure`]s together, from 1 to 1,048,576. Each
+	/// is counted as JSON with a line ending.
 	pub max_diagnostic_bytes: u64,
 }
+/// What became of one record of a dump.
 #[derive(Debug)]
 pub enum SourceRecord {
+	/// The record is valid, and this is the system.
 	Accepted(SystemObservation),
+	/// The record is a complete JSON object, but its content can't be right: a field has
+	/// the wrong type or an impossible value, a name is missing, or a key is there twice.
+	///
+	/// This says which record it is. Its content is not kept.
 	Quarantined(SourceFailure),
 }
+/// What [`stream_spansh_quarantined`] read. There is only a report if it reached the end
+/// of the dump.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StreamReport {
+	/// The records in the dump: `accepted` and `quarantined` together.
 	pub seen: u64,
+	/// The records that were valid.
 	pub accepted: u64,
+	/// The records that were set aside.
 	pub quarantined: u64,
+	/// The size of the failures of those that were set aside, counted as for
+	/// [`QuarantineLimits::max_diagnostic_bytes`].
 	pub diagnostic_bytes: u64,
 }
 struct Tracked<'a, R> {
@@ -289,13 +311,23 @@ impl<R: Read> Tracked<'_, R> {
 	}
 }
 
-/// One bounded object at a time, with explicit callback backpressure. A consumer
-/// failure is never mislabeled as corrupt source data and no suffix is consumed.
+/// Reads a Spansh dump, and gives each system to `accept` before it reads the next one.
+///
+/// `input` is the decompressed JSON. It is read in small pieces, one byte at a time, so
+/// wrap a file in a [`BufReader`](io::BufReader). Only one record is in memory at once,
+/// and it may have up to `max_record_bytes`, from 1 to [`MAX_RECORD_BYTES`]. A usual
+/// value is [`DEFAULT_MAX_RECORD_BYTES`](crate::DEFAULT_MAX_RECORD_BYTES). `context` is
+/// copied into failures.
+///
+/// Returns the number of systems, once `input` was read to its end. An empty array is
+/// valid and gives 0. Whether the file has all systems that it should have can't be told
+/// from this: see [`SourceCapabilities`](crate::SourceCapabilities).
 ///
 /// # Errors
 ///
-/// Returns an error if the stream cannot be read within its bounds, a record is invalid, or
-/// the callback fails.
+/// Returns [`StreamFailure::Source`] at the first fault of the dump or of the limits, and
+/// [`StreamFailure::Consumer`] if `accept` returns an error. Either way `accept` has
+/// already got the systems before that, so discard them if you need all or nothing.
 pub fn stream_spansh_checked<E>(
 	input: &mut impl Read,
 	max_record_bytes: usize,
@@ -314,18 +346,21 @@ pub fn stream_spansh_checked<E>(
 	)
 	.map(|report| report.accepted)
 }
-/// Streams a Spansh dump, and gives an object with a semantic failure to the consumer
-/// instead of stopping, up to the limits.
+/// Reads a Spansh dump, and also tells `accept` about records whose content is wrong.
 ///
-/// Continue only past complete grammar-valid objects with semantic failures. Framing,
-/// JSON syntax, byte/depth/key bounds and decoder faults remain fatal. The consumer owns
-/// durable disposition storage and publication; its errors retain their original type and
-/// never become source faults.
+/// Like [`stream_spansh_checked`], except that such a record is set aside instead of
+/// ending the reading. `accept` gets it as [`SourceRecord::Quarantined`], in its place
+/// among the others. The caller decides where to keep that.
+///
+/// Every other fault still ends the reading, for example malformed JSON or a record that
+/// is too long.
 ///
 /// # Errors
 ///
-/// Returns an error if the stream cannot be read within its bounds, a record is rejected by
-/// the selected policy, or a callback fails.
+/// Returns [`StreamFailure::Source`] if the dump is malformed, a limit is exceeded or out
+/// of range, or more records are invalid than `limits` allow. Returns
+/// [`StreamFailure::Consumer`] if `accept` returns an error. The records before that have
+/// already been given to `accept`.
 pub fn stream_spansh_quarantined<E>(
 	input: &mut impl Read,
 	max_record_bytes: usize,

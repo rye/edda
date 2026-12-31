@@ -675,6 +675,10 @@ pub async fn verify_archive_mirror(db: &mut PgConnection, archive: &ArchiveIndex
 /// - [`migrate`] was not called before,
 /// - a record in the mirror differs from the archive, or the archive no longer has it,
 /// - a file of the archive was changed after the scan.
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 pub async fn project_once(
 	db: &mut PgConnection,
 	archive: &mut ArchiveIndex,

@@ -126,8 +126,14 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			tokio::pin!(interrupt);
 			for _ in 0..max_jobs {
 				let outcome = tokio::select! {
-					_=&mut interrupt => {stopped = "shutdown";break;},
-					() = tokio::time::sleep_until(deadline) => {stopped = "time_budget";break;},
+					_ = &mut interrupt => {
+						stopped = "shutdown";
+						break;
+					}
+					() = tokio::time::sleep_until(deadline) => {
+						stopped = "time_budget";
+						break;
+					}
 					result = crate::run_one_with_lease(db, &worker_id, lease_seconds) => result?,
 				};
 				if matches!(outcome, WorkOutcome::Complete(_)) {
@@ -142,8 +148,14 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 						break;
 					}
 					tokio::select! {
-						_=&mut interrupt => {stopped = "shutdown";break;},
-						() = tokio::time::sleep_until(deadline) => {stopped = "time_budget";break;},
+						_ = &mut interrupt => {
+							stopped = "shutdown";
+							break;
+						}
+						() = tokio::time::sleep_until(deadline) => {
+							stopped = "time_budget";
+							break;
+						}
 						() = tokio::time::sleep(Duration::from_secs(u64::from(idle_seconds))) => {},
 					}
 				}

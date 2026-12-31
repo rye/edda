@@ -196,6 +196,10 @@ impl Fixture {
 	) -> Result<Self> {
 		Self::with_collector_history(records, artifacts, systems, bodies_per_system, false).await
 	}
+	#[expect(
+		clippy::too_many_lines,
+		reason = "Each step of this scenario needs the state that the steps before it left"
+	)]
 	async fn with_collector_history(
 		records: u32,
 		artifacts: u32,

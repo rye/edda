@@ -118,6 +118,10 @@ pub(super) const UNDUMPED_EXTENSION: &str = "pg_stat_statements";
 /// whose owners and grants never reach the target. The row types of its views
 /// are not recorded as members.
 const UNDUMPED_MEMBERS: &str = "extension(oid) AS(SELECT oid FROM pg_catalog.pg_extension WHERE extname=$3),member AS(SELECT classid,objid FROM pg_catalog.pg_depend WHERE refclassid='pg_catalog.pg_extension'::pg_catalog.regclass AND refobjid IN(SELECT oid FROM extension) AND deptype='e'),relation AS(SELECT * FROM pg_catalog.pg_class c WHERE NOT EXISTS(SELECT 1 FROM member WHERE classid='pg_catalog.pg_class'::pg_catalog.regclass AND objid=c.oid)),routine AS(SELECT * FROM pg_catalog.pg_proc p WHERE NOT EXISTS(SELECT 1 FROM member WHERE classid='pg_catalog.pg_proc'::pg_catalog.regclass AND objid=p.oid)),kind AS(SELECT t.* FROM pg_catalog.pg_type t LEFT JOIN pg_catalog.pg_type e ON e.oid=t.typelem AND e.typarray=t.oid WHERE coalesce(nullif(t.typrelid,0),e.typrelid,0)=0 OR coalesce(nullif(t.typrelid,0),e.typrelid) IN(SELECT oid FROM relation))";
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 pub(super) async fn audit(
 	db: &mut PgConnection,
 	roles: &RoleSet,

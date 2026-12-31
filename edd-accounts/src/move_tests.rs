@@ -26,6 +26,10 @@ async fn code(browser: &mut Browser) -> Result<String> {
 
 #[tokio::test]
 #[ignore = "disposable PostgreSQL database"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn an_account_moves_to_a_new_domain_with_its_passkey() -> Result<()> {
 	let mut fixture = Fixture::new().await?;
 	let site = Site {

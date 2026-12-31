@@ -526,6 +526,10 @@ async fn broad_process_renews_between_chunks_and_overall_deadline_stays_absolute
 #[tokio::test]
 #[ignore = "owned actual BroadScan pressure after renewal stops publication, retains token \
 	and resumes with exact frozen plan after explicit review"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn broad_process_pressure_after_renewal_retains_partial_progress_and_resumes_from_zero()
 -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(25), async {

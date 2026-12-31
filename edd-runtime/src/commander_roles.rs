@@ -109,6 +109,10 @@ pub(crate) async fn operator(db: &mut PgConnection) -> Result<()> {
 	);
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn audit_capability(
 	db: &mut PgConnection,
 	role: &str,
@@ -382,6 +386,10 @@ pub async fn default_commander_roles(
 ///   [several](edd_commander::setup_several_commanders),
 /// - a role is in use for something else, or has more or fewer rights than it should,
 /// - the database user is not an operator.
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 pub async fn configure_commander_profile(
 	db: &mut PgConnection,
 	profile: &CommanderProfile,
@@ -764,18 +772,30 @@ pub async fn audit_commander_login(
 ) -> Result<Value> {
 	crate::identifier(login)?;
 	let mut tx = metadata_scope(db).await?;
-	let result=async {
-        let roles=login_context(&mut tx,login,expected_profile_id).await?;
-        ensure!(existing_login_identity(&mut tx, login).await?, "existing commander login required; audit never creates enrollment");
-        login_defaults(&mut tx,login).await?;
-        audit_capability(&mut tx,login,cap,&roles).await?;
-        let inherits:bool=sqlx::query_scalar("SELECT pg_catalog.pg_has_role($1,$2,'USAGE')")
-            .bind(login).bind(cap.role(&roles)).fetch_one(&mut *tx).await?;
-        ensure!(inherits, "commander login must already inherit its selected capability");
-        Ok::<_,anyhow::Error>(json!({"status":"commander_login_audited","login":login,"capability":cap,
-            "profile_id":expected_profile_id,"mutations_performed":false,"connect_grants_changed":false,
-            "credentials_read":false,"services_started":false}))
-    }.await;
+	let result = async {
+		let roles = login_context(&mut tx, login, expected_profile_id).await?;
+		ensure!(
+			existing_login_identity(&mut tx, login).await?,
+			"existing commander login required; audit never creates enrollment"
+		);
+		login_defaults(&mut tx, login).await?;
+		audit_capability(&mut tx, login, cap, &roles).await?;
+		ensure!(
+			inherits(&mut tx, login, cap.role(&roles)).await?,
+			"commander login must already inherit its selected capability"
+		);
+		Ok::<_, anyhow::Error>(json!({
+			"status": "commander_login_audited",
+			"login": login,
+			"capability": cap,
+			"profile_id": expected_profile_id,
+			"mutations_performed": false,
+			"connect_grants_changed": false,
+			"credentials_read": false,
+			"services_started": false,
+		}))
+	}
+	.await;
 	match result {
 		Ok(value) => {
 			tx.commit().await?;
@@ -786,6 +806,34 @@ pub async fn audit_commander_login(
 			Err(error)
 		}
 	}
+}
+
+/// Whether a login has the rights of a role without `SET ROLE`.
+async fn inherits(db: &mut PgConnection, login: &str, role: &str) -> Result<bool> {
+	Ok(
+		sqlx::query_scalar("SELECT pg_catalog.pg_has_role($1,$2,'USAGE')")
+			.bind(login)
+			.bind(role)
+			.fetch_one(db)
+			.await?,
+	)
+}
+
+/// Limits how long the statements of a login may run and wait for locks in this database.
+async fn limit_login(db: &mut PgConnection, login: &str) -> Result<()> {
+	let database: String = sqlx::query_scalar("SELECT pg_catalog.current_database()")
+		.fetch_one(&mut *db)
+		.await?;
+	let database = database.replace('"', "\"\"");
+	let login = quote(login)?;
+	let limits = format!(
+		"ALTER ROLE {login} IN DATABASE \"{database}\" SET statement_timeout='5s';\
+		ALTER ROLE {login} IN DATABASE \"{database}\" SET lock_timeout='500ms'"
+	);
+	sqlx::raw_sql(sqlx::AssertSqlSafe(limits))
+		.execute(db)
+		.await?;
+	Ok(())
 }
 
 /// Gives a login one capability for a commander, and creates the login if it is missing.
@@ -819,28 +867,46 @@ pub async fn authorize_commander_login(
 	crate::identifier(login)?;
 	let mut tx = metadata_scope(db).await?;
 	let result = async {
-        let roles=login_context(&mut tx,login,expected_profile_id).await?;
-        let created = !existing_login_identity(&mut tx,login).await?;
-        if created {
-            sqlx::query(sqlx::AssertSqlSafe(format!("CREATE ROLE {} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION \
-	NOBYPASSRLS", quote(login)?))).execute(&mut *tx).await?;
-        }
-        login_defaults(&mut tx,login).await?;
-        let bound=cap.role(&roles);
-        sqlx::query(sqlx::AssertSqlSafe(format!("GRANT {} TO {}", quote(bound)?, quote(login)?))).execute(&mut *tx).await?;
-        audit_capability(&mut tx,login,cap,&roles).await?;
-        let inherits:bool=sqlx::query_scalar("SELECT pg_catalog.pg_has_role($1,$2,'USAGE')").bind(login).bind(bound).fetch_one(&mut *tx).await?;
-        ensure!(inherits, "commander login must inherit its selected capability without SET ROLE");
-        if created {
-            let database:String=sqlx::query_scalar("SELECT pg_catalog.current_database()").fetch_one(&mut *tx).await?;
-            let database=database.replace('"',"\"\"");
-            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("ALTER ROLE {} IN DATABASE \"{database}\" \
-	SET statement_timeout='5s';ALTER ROLE {} IN DATABASE \"{database}\" \
-	SET lock_timeout='500ms'", quote(login)?, quote(login)?))).execute(&mut *tx).await?;
-        }
-        Ok::<_,anyhow::Error>(json!({"status":"commander_login_authorized","login":login,"capability":cap,"profile_id":expected_profile_id,"login_created":created,"connect_grants_changed":false,"authority_changed":false,"services_started":false,"credentials":"use separately managed PostgreSQL authentication; no password was created or \
-	exposed"}))
-    }.await;
+		let roles = login_context(&mut tx, login, expected_profile_id).await?;
+		let created = !existing_login_identity(&mut tx, login).await?;
+		if created {
+			let create = format!(
+				"CREATE ROLE {} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE \
+				NOREPLICATION NOBYPASSRLS",
+				quote(login)?
+			);
+			sqlx::query(sqlx::AssertSqlSafe(create))
+				.execute(&mut *tx)
+				.await?;
+		}
+		login_defaults(&mut tx, login).await?;
+		let bound = cap.role(&roles);
+		let grant = format!("GRANT {} TO {}", quote(bound)?, quote(login)?);
+		sqlx::query(sqlx::AssertSqlSafe(grant))
+			.execute(&mut *tx)
+			.await?;
+		audit_capability(&mut tx, login, cap, &roles).await?;
+		ensure!(
+			inherits(&mut tx, login, bound).await?,
+			"commander login must inherit its selected capability without SET ROLE"
+		);
+		if created {
+			limit_login(&mut tx, login).await?;
+		}
+		Ok::<_, anyhow::Error>(json!({
+			"status": "commander_login_authorized",
+			"login": login,
+			"capability": cap,
+			"profile_id": expected_profile_id,
+			"login_created": created,
+			"connect_grants_changed": false,
+			"authority_changed": false,
+			"services_started": false,
+			"credentials": "use separately managed PostgreSQL authentication; \
+				no password was created or exposed",
+		}))
+	}
+	.await;
 	match result {
 		Ok(value) => {
 			tx.commit().await?;

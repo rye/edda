@@ -14,6 +14,10 @@ async fn path(db: &mut PgConnection) -> Result<String> {
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL caller-selected operator shadow and metadata path restoration proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn metadata_audits_pin_operators_and_restore_caller_search_path() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let roles = RoleSet::with_prefix(database.name());

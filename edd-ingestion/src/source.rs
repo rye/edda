@@ -64,6 +64,10 @@ pub async fn register_prepared_source_guarded(
 ) -> Result<SourceRegistration> {
 	register_source(db, source, Some(guard)).await
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn register_source(
 	db: &mut PgConnection,
 	source: &PreparedSource,

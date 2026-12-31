@@ -343,6 +343,10 @@ pub async fn verify_backup_archive(
 }
 /// [`verify_backup_archive`] for the rebind and parser upgrade protocols, which
 /// can also inspect their own unfinished work.
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 pub(crate) async fn verify_archive(
 	db: &mut PgConnection,
 	path: &Path,
@@ -529,10 +533,13 @@ async fn audit(
 				"commander generation policy report differs from metadata"
 			);
 		}
-		let hash:String=sqlx::query_scalar("SELECT \
-			pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((pg_catalog.to_jsonb(p)-'singleton'-'updated_at')::pg_catalog.text,\
-			'UTF8')),'hex') FROM edda_commander.generation_policy p \
-			WHERE singleton").fetch_one(&mut *db).await?;
+		let hash: String = sqlx::query_scalar(
+			"SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(\
+			(pg_catalog.to_jsonb(p)-'singleton'-'updated_at')::pg_catalog.text,\
+			'UTF8')),'hex') FROM edda_commander.generation_policy p WHERE singleton",
+		)
+		.fetch_one(&mut *db)
+		.await?;
 		ensure!(
 			policy.sha256 == hash,
 			"commander generation policy hash differs"

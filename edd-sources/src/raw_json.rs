@@ -189,14 +189,19 @@ mod tests {
 
 	#[test]
 	fn preflight_preserves_numeric_grammar_and_escaped_unique_keys_byte_for_byte() {
-		for raw in [
-            br#"{"id64":18446744073709551615,"small":-123456789012345678901234567890,"exponent":1e9999,"decimal":1.0000}"#.as_slice(),
-            r#"{"\uD83D\uDE00":0,"é":1,"a\\\"b":2,"a\\\\b":3,"\u0000":4,"x":[{"same":0},{"same":1}]}"#.as_bytes(),
-        ] {
-            let checked=parse(raw).unwrap_or_else(|_|panic!("valid unique-key JSON rejected"));
-            let original:Value=serde_json::from_slice(raw).unwrap();
-            assert_eq!(serde_json::to_vec(&checked).unwrap(), serde_json::to_vec(&original).unwrap());
-        }
+		let numbers = r#"{"id64":18446744073709551615,"small":-123456789012345678901234567890,
+			"exponent":1e9999,"decimal":1.0000}"#;
+		let keys = r#"{"\uD83D\uDE00":0,"é":1,"a\\\"b":2,"a\\\\b":3,"\u0000":4,
+			"x":[{"same":0},{"same":1}]}"#;
+		for raw in [numbers, keys] {
+			let checked =
+				parse(raw.as_bytes()).unwrap_or_else(|_| panic!("valid unique-key JSON rejected"));
+			let original: Value = serde_json::from_str(raw).unwrap();
+			assert_eq!(
+				serde_json::to_vec(&checked).unwrap(),
+				serde_json::to_vec(&original).unwrap()
+			);
+		}
 		for count in 0..=16 {
 			let key = format!("{}\"é😀", "\\".repeat(count));
 			let raw = serde_json::to_vec(&json!({key: {"other":"quoted : { [ \\\""}})).unwrap();

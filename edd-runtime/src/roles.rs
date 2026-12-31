@@ -247,6 +247,10 @@ fn capability_restrictions(capability: ServiceCapability) -> CapabilityRestricti
 	}
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn verify_capability_grants_mode(
 	db: &mut PgConnection,
 	role: &str,
@@ -681,6 +685,10 @@ pub async fn verify_bound_configuration(
 ) -> Result<BoundConfiguration> {
 	verify_bound_configuration_mode(db, roles, true).await
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn verify_bound_configuration_mode(
 	db: &mut PgConnection,
 	roles: &RoleSet,
@@ -851,6 +859,10 @@ async fn check_commander_roles(db: &mut PgConnection, roles: &RoleSet) -> Result
 	Ok(())
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn grant(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
 	for role in [
 		&roles.public_reader,
@@ -901,33 +913,48 @@ async fn grant(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
 	)
 	.await?;
 	function_grants(
-        db,
-        &roles.cache_owner,
-        &[
-            "edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],text[])",
-            "edda_retention.guard_status()",
-            "edda_retention.execute_eviction(uuid,bigint)",
-            "edda_retention.completed_eviction(pg_catalog.uuid,pg_catalog.int8)",
-            "edda_retention.invalidate_guards()",
-            "edda_retention.select_watermark_plan(pg_catalog.text,pg_catalog.int8,pg_catalog.int4,pg_catalog.int4,pg_catalog.int4,pg_catalog.int4,pg_catalog.int8,pg_catalog.int8,pg_catalog.int4,pg_catalog.float8[],pg_catalog.int8,pg_catalog.int8,pg_catalog.text)",
-            "edda_ingestion.enqueue_interest(jsonb,text,integer,timestamp with time zone)",
-            "edda_ingestion.withdraw_interests(text[])",
-            "edda_ingestion.retain_interest_jobs(text,text[])",
-            "edda_ingestion.work_states(text[])",
-            "edda_ingestion.active_lease_systems()",
-            "edda_ingestion.resource_admission(pg_catalog.int8,pg_catalog.int8,pg_catalog.int8)",
-            "edda_ingestion.watermark_resource_snapshot()",
-        ],
-    )
-    .await?;
-	function_grants(db,&roles.catalog_owner,&[
-        "edda_ingestion.catalog_import_claim(pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.text)",
-        "edda_ingestion.catalog_import_commit(pg_catalog.jsonb,pg_catalog.jsonb)",
-    ]).await?;
-	function_grants(db,&roles.ingestion_owner,&[
-        "edda_catalog.import_completion_ready(pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.jsonb)",
-        "edda_catalog.prepared_manifest_usable(pg_catalog.jsonb)",
-    ]).await?;
+		db,
+		&roles.cache_owner,
+		&[
+			"edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],text[])",
+			"edda_retention.guard_status()",
+			"edda_retention.execute_eviction(uuid,bigint)",
+			"edda_retention.completed_eviction(pg_catalog.uuid,pg_catalog.int8)",
+			"edda_retention.invalidate_guards()",
+			"edda_retention.select_watermark_plan(\
+			pg_catalog.text,pg_catalog.int8,pg_catalog.int4,pg_catalog.int4,pg_catalog.int4,\
+			pg_catalog.int4,pg_catalog.int8,pg_catalog.int8,pg_catalog.int4,pg_catalog.float8[],\
+			pg_catalog.int8,pg_catalog.int8,pg_catalog.text)",
+			"edda_ingestion.enqueue_interest(jsonb,text,integer,timestamp with time zone)",
+			"edda_ingestion.withdraw_interests(text[])",
+			"edda_ingestion.retain_interest_jobs(text,text[])",
+			"edda_ingestion.work_states(text[])",
+			"edda_ingestion.active_lease_systems()",
+			"edda_ingestion.resource_admission(pg_catalog.int8,pg_catalog.int8,pg_catalog.int8)",
+			"edda_ingestion.watermark_resource_snapshot()",
+		],
+	)
+	.await?;
+	function_grants(
+		db,
+		&roles.catalog_owner,
+		&[
+			"edda_ingestion.catalog_import_claim(\
+			pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.text)",
+			"edda_ingestion.catalog_import_commit(pg_catalog.jsonb,pg_catalog.jsonb)",
+		],
+	)
+	.await?;
+	function_grants(
+		db,
+		&roles.ingestion_owner,
+		&[
+			"edda_catalog.import_completion_ready(\
+			pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.jsonb)",
+			"edda_catalog.prepared_manifest_usable(pg_catalog.jsonb)",
+		],
+	)
+	.await?;
 	function_grants(db, &roles.cache_runtime, CACHE_RUNTIME_FUNCTIONS).await?;
 	function_grants(
 		db,
@@ -947,6 +974,10 @@ async fn grant(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
 	Ok(())
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
 	roles.validate()?;
 	check_bound_roles(db, roles).await?;
@@ -1093,6 +1124,10 @@ pub async fn authorize_login(
 	}
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn authorize_login_checked(
 	db: &mut PgConnection,
 	login: &str,

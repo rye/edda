@@ -300,6 +300,10 @@ fn not_queued(error: AdmissionError) -> Failure {
 		AdmissionError::Closed => fail(FailureKind::Unavailable, "commander_writer_unavailable"),
 	}
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn worker(
 	pool: ScopedPool,
 	path: PathBuf,
@@ -346,7 +350,20 @@ async fn worker(
 		if *shutdown.borrow() {
 			break;
 		}
-		let job = tokio::select! {biased;changed = shutdown.changed() => {if changed.is_err()||*shutdown.borrow(){break}continue}, job = jobs.recv() => {let Some(job) = job else{break};Some(job)}, () = tokio::time::sleep(delay) => None};
+		let job = tokio::select! {
+			biased;
+			changed = shutdown.changed() => {
+				if changed.is_err() || *shutdown.borrow() {
+					break;
+				}
+				continue;
+			}
+			job = jobs.recv() => {
+				let Some(job) = job else { break };
+				Some(job)
+			}
+			() = tokio::time::sleep(delay) => None,
+		};
 		let result = async {
 			let mut db = pool.acquire().await?;
 			archive.recover(&mut db).await?;

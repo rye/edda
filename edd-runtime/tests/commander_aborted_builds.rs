@@ -43,6 +43,10 @@ impl Fixture {
 	async fn with_abort(install_abort: bool) -> Result<Self> {
 		Self::with_options(install_abort, true).await
 	}
+	#[expect(
+		clippy::too_many_lines,
+		reason = "Each step of this scenario needs the state that the steps before it left"
+	)]
 	async fn with_options(install_abort: bool, configure: bool) -> Result<Self> {
 		let cluster = IsolatedPostgres::start().await?;
 		let database = cluster.create_database().await?;
@@ -663,6 +667,10 @@ async fn abort_preserves_identity_checkpoint_proofs_and_raw_while_releasing_only
 
 #[tokio::test]
 #[ignore = "explicit owned pg_dump/restore/rebind retains empty and partial aborted build lineage"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn backup_v3_restores_aborted_metadata_and_rebinds_without_resurrecting_payloads()
 -> Result<()> {
 	let mut f = Fixture::new().await?;

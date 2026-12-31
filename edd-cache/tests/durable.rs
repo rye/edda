@@ -471,6 +471,10 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL persisted background-priority proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn movement_staleness_and_pins_update_bounded_background_priority() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;

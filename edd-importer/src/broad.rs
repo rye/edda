@@ -166,7 +166,7 @@ async fn wait_worker<T>(
 		}
 		let next = tokio::time::Instant::from_std(guard.next_lease_check()?);
 		tokio::select! {
-			result=&mut worker => return result?,
+			result = &mut worker => return result?,
 			() = tokio::time::sleep_until(next) => {},
 		}
 	}

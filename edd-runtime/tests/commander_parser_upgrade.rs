@@ -59,6 +59,10 @@ impl Fixture {
 	async fn new() -> Result<Self> {
 		Self::with_upgrade(true).await
 	}
+	#[expect(
+		clippy::too_many_lines,
+		reason = "Each step of this scenario needs the state that the steps before it left"
+	)]
 	async fn with_upgrade(install_upgrade: bool) -> Result<Self> {
 		let cluster = IsolatedPostgres::start().await?;
 		let database = cluster.create_database().await?;
@@ -1001,6 +1005,10 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 
 #[tokio::test]
 #[ignore = "owned explicit35 migration from32, v3 consumption/rewards, downgrade refusal and online restart"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn expanded_parser_upgrades_existing32_without_rewriting_history() -> Result<()> {
 	let mut f = Fixture::with_upgrade(false).await?;
 	// Install the exact historical migration, as an already deployed parser2

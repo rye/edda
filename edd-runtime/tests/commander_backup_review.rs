@@ -269,6 +269,10 @@ async fn duplicate_records_need_one_exact_canonical_locator_without_mutating_sql
 #[tokio::test]
 #[ignore = "owned isolated commander backup exact checkpoint decoder/interest/prefix and \
 	capacity review"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn corrupted_checkpoint_and_capacity_refusals_preserve_exact_input() -> Result<()> {
 	let mut f = Fixture::new().await?;
 	let original = f.audit().await?;

@@ -204,6 +204,10 @@ async fn elevated_current_role_does_not_authorize_an_untrusted_session() -> Resu
 
 #[tokio::test]
 #[ignore = "explicit isolated persisted privileged/unknown startup defaults and safe reuse review"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn persisted_privileged_or_unknown_defaults_are_refused_before_cold_session_activation()
 -> Result<()> {
 	let mut f = fixture().await?;

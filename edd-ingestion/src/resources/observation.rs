@@ -272,10 +272,12 @@ pub async fn observe_resources(db: &mut PgConnection) -> Result<ResourceAdmissio
 	);
 	// Only a committed fresh observation changes the hysteresis latch. Ordinary
 	// admission rejection and SQL-trigger rollback never pretend to persist it.
-	sqlx::query("INSERT INTO edda_ingestion.resource_observation \
+	sqlx::query(
+		"INSERT INTO edda_ingestion.resource_observation \
 		SELECT true,$1,clock_timestamp(),pg_catalog.pg_postmaster_start_time(),$2,$3,$4,\
 		true,\
-		pg_catalog.pg_database_size(pg_catalog.current_database())>=(p.max_database_bytes*p.high_percent/100) \
+		pg_catalog.pg_database_size(pg_catalog.current_database())\
+		>=(p.max_database_bytes*p.high_percent/100) \
 		OR $2<p.min_free_bytes+p.wal_temp_backup_reserve_bytes \
 		OR $3>p.max_source_bytes OR $4>p.max_staging_bytes \
 		FROM edda_ingestion.resource_policy p \
@@ -289,8 +291,14 @@ pub async fn observe_resources(db: &mut PgConnection) -> Result<ResourceAdmissio
 		OR (edda_ingestion.resource_observation.pressure_latched AND \
 		(pg_catalog.pg_database_size(pg_catalog.current_database())>(SELECT \
 		max_database_bytes*low_percent/100 FROM edda_ingestion.resource_policy WHERE \
-		singleton)))")
-        .bind(revision).bind(i64::try_from(free)?).bind(i64::try_from(source)?).bind(i64::try_from(staging)?).execute(&mut *tx).await?;
+		singleton)))",
+	)
+	.bind(revision)
+	.bind(i64::try_from(free)?)
+	.bind(i64::try_from(source)?)
+	.bind(i64::try_from(staging)?)
+	.execute(&mut *tx)
+	.await?;
 	let result = resource_admission(&mut tx, ResourceGrowth::default()).await?;
 	tx.commit().await?;
 	Ok(result)

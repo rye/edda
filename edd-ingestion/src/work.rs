@@ -148,6 +148,10 @@ pub struct Lease {
 pub async fn enqueue(db: &mut PgConnection, request: &Request) -> Result<Enqueued> {
 	enqueue_inner(db, request, false).await
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 pub(crate) async fn enqueue_inner(
 	db: &mut PgConnection,
 	request: &Request,
@@ -375,6 +379,10 @@ pub async fn claim(
 		ClaimOutcome::Idle | ClaimOutcome::ResourcePaused(_) => None,
 	})
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn claim_outcome(
 	db: &mut PgConnection,
 	worker: &str,

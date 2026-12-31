@@ -430,7 +430,7 @@ mod tests {
 	}
 	#[test]
 	fn array_framing_handles_tiny_chunks_nested_strings_and_unsigned_ids() {
-		let input=br#"[ {"id64":18446744073709551615,"name":"braces } [ and escaped \" quote","coords":{"x":-2,"y":3,"z":4},"bodies":[]}, {"id64":"42","name":"unlocated"} ]"#;
+		let input = br#"[ {"id64":18446744073709551615,"name":"braces } [ and escaped \" quote","coords":{"x":-2,"y":3,"z":4},"bodies":[]}, {"id64":"42","name":"unlocated"} ]"#;
 		let mut records = Vec::new();
 		assert_eq!(
 			stream_spansh(&mut Chunks(input), 4096, |v| {

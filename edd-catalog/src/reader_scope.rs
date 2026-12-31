@@ -197,7 +197,60 @@ ORDER BY r.oid LIMIT 65
 
 	// Check each reachable role explicitly. Effective privilege predicates on
 	// only current_user would miss the precise NOINHERIT/SET ROLE case.
-	let ddl_or_private_usage:bool=sqlx::query_scalar("
+	let ddl_or_private_usage: bool = sqlx::query_scalar(OWNS_OR_REACHES_PRIVATE)
+		.bind(&names)
+		.bind(&ids)
+		.fetch_one(&mut *tx)
+		.await?;
+	ensure!(
+		!ddl_or_private_usage,
+		"public reader has DDL, ownership or private schema capabilities"
+	);
+	let relation_capability: bool = sqlx::query_scalar(CHANGES_OR_READS_PRIVATE)
+		.bind(&names)
+		.fetch_one(&mut *tx)
+		.await?;
+	ensure!(
+		!relation_capability,
+		"public reader has mutation or private relation capabilities"
+	);
+	let delegation: bool = sqlx::query_scalar(PASSES_RIGHTS_ON)
+		.bind(&names)
+		.fetch_one(&mut *tx)
+		.await?;
+	ensure!(
+		!delegation,
+		"public reader has delegating object privileges"
+	);
+	let routines: bool = sqlx::query_scalar(RUNS_PRIVATE_FUNCTIONS)
+		.bind(&names)
+		.fetch_one(&mut *tx)
+		.await?;
+	ensure!(
+		!routines,
+		"public reader can execute a private or public definer capability"
+	);
+	let parameter_acl: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.to_regclass('pg_catalog.pg_parameter_acl') IS NOT NULL",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
+	if parameter_acl {
+		let parameters: bool = sqlx::query_scalar(SETS_SERVER_PARAMETERS)
+			.bind(&ids)
+			.fetch_one(&mut *tx)
+			.await?;
+		ensure!(
+			!parameters,
+			"public reader has privileged or delegating parameter grants"
+		);
+	}
+	tx.commit().await?;
+	Ok(())
+}
+
+/// Whether a role may create something, owns something, or can use a private schema.
+const OWNS_OR_REACHES_PRIVATE: &str = "
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  WHERE pg_catalog.has_database_privilege(s.role_name,pg_catalog.current_database(),'CREATE')
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n
@@ -213,12 +266,9 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
    WHERE c.relowner::bigint=ANY($2::bigint[]) AND n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$')
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
    WHERE p.proowner::bigint=ANY($2::bigint[]) AND n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$')
-").bind(&names).bind(&ids).fetch_one(&mut *tx).await?;
-	ensure!(
-		!ddl_or_private_usage,
-		"public reader has DDL, ownership or private schema capabilities"
-	);
-	let relation_capability:bool=sqlx::query_scalar("
+";
+/// Whether a role may change a table or sequence, or read a private one.
+const CHANGES_OR_READS_PRIVATE: &str = "
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  JOIN pg_catalog.pg_class c ON true JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$'
@@ -234,12 +284,9 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
    OR (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander','edd_account')
        AND pg_catalog.has_sequence_privilege(s.role_name,c.oid,'SELECT')))
  ELSE false END)
-").bind(&names).fetch_one(&mut *tx).await?;
-	ensure!(
-		!relation_capability,
-		"public reader has mutation or private relation capabilities"
-	);
-	let delegation:bool=sqlx::query_scalar("
+";
+/// Whether a role may grant others what it has.
+const PASSES_RIGHTS_ON: &str = "
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  WHERE pg_catalog.has_database_privilege(s.role_name,pg_catalog.current_database(),'CREATE WITH GRANT OPTION,CONNECT WITH GRANT OPTION,TEMPORARY WITH GRANT OPTION')
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$'
@@ -250,43 +297,23 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
      WHEN c.relkind='S' THEN pg_catalog.has_sequence_privilege(s.role_name,c.oid,'SELECT WITH GRANT OPTION,USAGE WITH GRANT OPTION,UPDATE WITH GRANT OPTION') ELSE false END)
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$' AND pg_catalog.has_function_privilege(s.role_name,p.oid,'EXECUTE WITH GRANT OPTION')))
-").bind(&names).fetch_one(&mut *tx).await?;
-	ensure!(
-		!delegation,
-		"public reader has delegating object privileges"
-	);
-	let routines:bool=sqlx::query_scalar("
+";
+/// Whether a role may call a private function, or a public one that runs with its owner's rights.
+const RUNS_PRIVATE_FUNCTIONS: &str = "
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  JOIN pg_catalog.pg_proc p ON true JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
  WHERE (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander','edd_account')
    OR (n.nspname IN('public','edda_catalog','edda_read') AND p.prosecdef))
  AND pg_catalog.has_function_privilege(s.role_name,p.oid,'EXECUTE'))
-").bind(&names).fetch_one(&mut *tx).await?;
-	ensure!(
-		!routines,
-		"public reader can execute a private or public definer capability"
-	);
-	let parameter_acl: bool = sqlx::query_scalar(
-		"SELECT pg_catalog.to_regclass('pg_catalog.pg_parameter_acl') IS NOT NULL",
-	)
-	.fetch_one(&mut *tx)
-	.await?;
-	if parameter_acl {
-		let parameters:bool=sqlx::query_scalar("
+";
+/// Whether a role may change a server parameter that users normally cannot, or grant that.
+const SETS_SERVER_PARAMETERS: &str = "
 SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_parameter_acl p
 CROSS JOIN LATERAL pg_catalog.aclexplode(p.paracl) a
 LEFT JOIN pg_catalog.pg_settings s ON pg_catalog.lower(s.name)=pg_catalog.lower(p.parname)
 WHERE (a.grantee=0 OR a.grantee::bigint=ANY($1::bigint[]))
 AND (a.privilege_type='ALTER SYSTEM' OR (a.privilege_type='SET' AND s.context IS DISTINCT FROM 'user') OR a.is_grantable))
-").bind(&ids).fetch_one(&mut *tx).await?;
-		ensure!(
-			!parameters,
-			"public reader has privileged or delegating parameter grants"
-		);
-	}
-	tx.commit().await?;
-	Ok(())
-}
+";
 
 #[cfg(test)]
 mod tests {

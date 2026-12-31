@@ -203,6 +203,10 @@ impl LookupOutcome {
 	}
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 async fn resolve_in(
 	db: &mut PgConnection,
 	selector: &SystemSelector,
@@ -536,6 +540,10 @@ pub async fn read_system(
 ///
 /// Returns an error if the selector or the body ID is invalid, or if the database read
 /// fails.
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 pub async fn read_body(
 	db: &mut PgConnection,
 	selector: &SystemSelector,

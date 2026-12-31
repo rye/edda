@@ -939,6 +939,10 @@ async fn private_context_and_body_reads_keep_invalid_source_time_unknown() -> Re
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn configured_source_freshness_is_per_evidence_and_does_not_change_retained_counts()
 -> Result<()> {
 	let files = Files::new()?;

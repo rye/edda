@@ -594,6 +594,10 @@ impl<'a> Import<'a> {
 		Ok(identified)
 	}
 
+	#[expect(
+		clippy::too_many_lines,
+		reason = "Its statements are more than its lines used to show; it should be split"
+	)]
 	async fn merge_body(
 		&self,
 		db: &mut PgConnection,

@@ -8,6 +8,10 @@ use support::{Client, TemporaryToken};
 
 #[tokio::test]
 #[ignore = "explicit read-only proof; requires retained HIP 76875 v1/v2 extracts and edda-dev reader"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "Each step of this scenario needs the state that the steps before it left"
+)]
 async fn manual_real_public_catalog() -> Result<()> {
 	let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
 	let extract =

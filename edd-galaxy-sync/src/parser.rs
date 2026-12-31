@@ -595,7 +595,7 @@ mod tests {
 
 	#[test]
 	fn raw_trees_and_bad_arrays() -> Result<()> {
-		let raw=br#"[{"id64":18446744073709551615,"stations":[{"name":"x}\\\""}],"bodies":[{"id":1}]}]"#;
+		let raw = br#"[{"id64":18446744073709551615,"stations":[{"name":"x}\\\""}],"bodies":[{"id":1}]}]"#;
 		array(&mut &raw[..], 4096, 0, |n, v| {
 			assert_eq!(n, 1);
 			assert_eq!(v["bodies"][0]["id"], 1);

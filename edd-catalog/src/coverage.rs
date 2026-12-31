@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
 use edd_domain::{DetailTier, SystemAddress, SystemObservation};
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection, Row};
+use sqlx::{Connection, PgConnection, Row, postgres::PgRow};
 
 /// How much of a tier one source has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
@@ -307,23 +307,48 @@ pub async fn coverage_for_system(
 	.fetch_all(&mut *tx)
 	.await?;
 	let truncated = rows.len() > limit as usize;
-	let entries=rows.into_iter().take(limit as usize).map(|r|json!({
-        "artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"snapshot":r.get::<String,_>("source_sha256"),
-        "scope":{
-        	"kind":"explicit_system",
-        	"system_address":address
-        },"tier":r.get::<String,_>("tier"),"status":r.get::<String,_>("status"),
-        "fields":r.get::<Value,_>("fields"),"reasons":r.get::<Value,_>("reasons"),"selection_policy":r.get::<String,_>("selection_policy"),
-        "normalizer_revision":r.get::<i32,_>("normalizer_revision"),"projection_status":r.get::<String,_>("projection_status"),
-        "retained_generation":r.get::<i64,_>("retained_generation"),
-        "completed_at":r.get::<Option<String>,_>("completion_time"),
-        "earliest_observed_at":r.get::<Option<String>,_>("first_observation"),"latest_observed_at":r.get::<Option<String>,_>("last_observation"),"unknown_observation_times":r.get::<i64,_>("unknown_observation_times")
-    })).collect::<Vec<_>>();
+	let entries: Vec<Value> = rows
+		.into_iter()
+		.take(limit as usize)
+		.map(|row| source_tier(address, &row))
+		.collect();
 	tx.commit().await?;
-	Ok(
-		json!({"system_address":address,"catalog_generation":generation,"status":if entries.is_empty(){"unhydrated"}else{"partial"},"source_tiers":entries,"has_more":truncated,
-        "interpretation":"complete applies only to declared fields from this source's explicit system scope; no regional completeness or game-wide absence claim"}),
-	)
+	let status = if entries.is_empty() {
+		"unhydrated"
+	} else {
+		"partial"
+	};
+	Ok(json!({
+		"system_address": address,
+		"catalog_generation": generation,
+		"status": status,
+		"source_tiers": entries,
+		"has_more": truncated,
+		"interpretation": "complete applies only to declared fields from this source's explicit \
+			system scope; no regional completeness or game-wide absence claim",
+	}))
+}
+
+/// What one source says about a system in one tier.
+fn source_tier(address: SystemAddress, row: &PgRow) -> Value {
+	json!({
+		"artifact_key": row.get::<String, _>("artifact_key"),
+		"provider": row.get::<String, _>("provider"),
+		"snapshot": row.get::<String, _>("source_sha256"),
+		"scope": {"kind": "explicit_system", "system_address": address},
+		"tier": row.get::<String, _>("tier"),
+		"status": row.get::<String, _>("status"),
+		"fields": row.get::<Value, _>("fields"),
+		"reasons": row.get::<Value, _>("reasons"),
+		"selection_policy": row.get::<String, _>("selection_policy"),
+		"normalizer_revision": row.get::<i32, _>("normalizer_revision"),
+		"projection_status": row.get::<String, _>("projection_status"),
+		"retained_generation": row.get::<i64, _>("retained_generation"),
+		"completed_at": row.get::<Option<String>, _>("completion_time"),
+		"earliest_observed_at": row.get::<Option<String>, _>("first_observation"),
+		"latest_observed_at": row.get::<Option<String>, _>("last_observation"),
+		"unknown_observation_times": row.get::<i64, _>("unknown_observation_times"),
+	})
 }
 
 #[cfg(test)]

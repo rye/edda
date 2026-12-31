@@ -316,7 +316,11 @@ pub async fn serve_transport(
 			break;
 		}
 		tokio::select! {
-			changed = shutdown.changed() => {if changed.is_err()||*shutdown.borrow(){break;}}
+			changed = shutdown.changed() => {
+				if changed.is_err() || *shutdown.borrow() {
+					break;
+				}
+			}
 			Some(_) = children.join_next(), if !children.is_empty() => {}
 			accepted = listener.accept() => {
 				let (stream, peer) = match accepted {

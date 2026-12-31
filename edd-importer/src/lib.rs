@@ -519,19 +519,44 @@ mod tests {
 	}
 	#[test]
 	fn duplicate_raw_fields_abort_extract_without_publishing_or_resynchronizing() {
-		for (source,raw,public) in [
-            (Source::Spansh,br#"[{"id64":1,"name":"s","coords":{"x":-25,"y":-50,"z":-75}},{"name":"ambiguous","id64":-1,"id64":2}]"#.as_slice(),None),
-            (Source::Edsm,br#"{"id64":5,"name":"s","bodies":[]}"#.as_slice(),Some(br#"{"id64":-1,"id64":5,"name":"s","coords":{"x":-25,"y":-50,"z":-75}}"#.as_slice())),
-            (Source::Edsm,br#"{"id64":5,"name":"s","bodies":[{"name":"s 1","materials":{"Polonium":101,"Polonium":1.1}}]}"#.as_slice(),Some(br#"{"id64":5,"name":"s","coords":{"x":-25,"y":-50,"z":-75}}"#.as_slice())),
-        ] {
-            let t=Temp::new();let mut a=args(&t);a.source=source;fs::write(&a.input,raw).unwrap();
-            if let Some(public)=public {let path=t.0.join("public.json");fs::write(&path,public).unwrap();a.public_system=Some(path);}
-            let error=run(&a).unwrap_err();
-            assert_eq!(error.downcast_ref::<edd_sources::SourceFailure>().unwrap().reason, edd_sources::FailureReason::DuplicateObjectKey);
-            assert!(!t.0.join("extract").exists());
-            assert!(!fs::read_dir(&t.0).unwrap().any(|entry|entry.unwrap().file_name().to_string_lossy().starts_with(".edd-extract-")));
-            assert_eq!(fs::read(t.0.join("input.json.gz")).unwrap(), raw);
-        }
+		const COORDINATES: &str = r#""name":"s","coords":{"x":-25,"y":-50,"z":-75}"#;
+		let same_system_twice =
+			format!(r#"[{{"id64":1,{COORDINATES}}},{{"name":"ambiguous","id64":-1,"id64":2}}]"#);
+		let bodies = r#"{"id64":5,"name":"s","bodies":[]}"#;
+		let same_address_twice = format!(r#"{{"id64":-1,"id64":5,{COORDINATES}}}"#);
+		let same_material_twice = r#"{"id64":5,"name":"s","bodies":[
+			{"name":"s 1","materials":{"Polonium":101,"Polonium":1.1}}
+		]}"#;
+		let public = format!(r#"{{"id64":5,{COORDINATES}}}"#);
+		for (source, raw, public) in [
+			(Source::Spansh, same_system_twice.as_str(), None),
+			(Source::Edsm, bodies, Some(same_address_twice)),
+			(Source::Edsm, same_material_twice, Some(public)),
+		] {
+			let t = Temp::new();
+			let mut a = args(&t);
+			a.source = source;
+			fs::write(&a.input, raw).unwrap();
+			if let Some(public) = public {
+				let path = t.0.join("public.json");
+				fs::write(&path, public).unwrap();
+				a.public_system = Some(path);
+			}
+			let error = run(&a).unwrap_err();
+			assert_eq!(
+				error
+					.downcast_ref::<edd_sources::SourceFailure>()
+					.unwrap()
+					.reason,
+				edd_sources::FailureReason::DuplicateObjectKey
+			);
+			assert!(!t.0.join("extract").exists());
+			assert!(!fs::read_dir(&t.0).unwrap().any(|entry| {
+				let name = entry.unwrap().file_name();
+				name.to_string_lossy().starts_with(".edd-extract-")
+			}));
+			assert_eq!(fs::read(t.0.join("input.json.gz")).unwrap(), raw.as_bytes());
+		}
 	}
 	#[test]
 	#[expect(

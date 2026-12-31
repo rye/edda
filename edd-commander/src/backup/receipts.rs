@@ -22,6 +22,10 @@ pub(super) struct Totals {
 }
 
 /// Compares every record file with its artifact row and its receipt rows.
+#[expect(
+	clippy::too_many_lines,
+	reason = "Its statements are more than its lines used to show; it should be split"
+)]
 pub(super) async fn reconcile_artifacts(
 	db: &mut PgConnection,
 	archive: &OfflineArchive,

@@ -75,8 +75,9 @@ use std::{
 };
 use tokio::{
 	io::{AsyncRead, AsyncWrite},
-	net::{TcpListener, TcpSocket},
+	net::{TcpListener, TcpSocket, TcpStream},
 	sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch},
+	time::{Instant, timeout_at},
 };
 mod tls;
 pub use tls::TlsConfig;
@@ -224,13 +225,6 @@ impl Limits {
 /// How long to wait after the system refused to accept a connection.
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
 
-async fn stopping(shutdown: &mut watch::Receiver<bool>) {
-	while !*shutdown.borrow() {
-		if shutdown.changed().await.is_err() {
-			break;
-		}
-	}
-}
 /// Decides how to go on when the system did not hand over a new connection.
 ///
 /// None of the reasons is one to end the server. Either the client is already gone, or the
@@ -309,89 +303,140 @@ pub async fn serve_transport(
 		}))
 	};
 	let slots = Arc::new(Semaphore::new(limits.connections));
-	let mut children = tokio::task::JoinSet::new();
+	let mut connections = tokio::task::JoinSet::new();
 	loop {
-		while children.try_join_next().is_some() {}
+		while connections.try_join_next().is_some() {}
 		if *shutdown.borrow() {
 			break;
 		}
-		tokio::select! {
+		let accepted = tokio::select! {
 			changed = shutdown.changed() => {
-				if changed.is_err() || *shutdown.borrow() {
+				if changed.is_err() {
 					break;
 				}
+				continue;
 			}
-			Some(_) = children.join_next(), if !children.is_empty() => {}
-			accepted = listener.accept() => {
-				let (stream, peer) = match accepted {
-					Ok(connection) => connection,
-					Err(error) => {
-						after_failed_accept(&error).await;
-						continue;
-					}
-				};
-				let Ok(permit) = Arc::clone(&slots).try_acquire_owned()else{drop(stream);tokio::time::sleep(limits.overload_backoff).await;continue;};
-				let app = app.clone();
-				let tls = tls.clone();
-				let mut shutdown = shutdown.clone();
-				let deadline = limits.connection_lifetime.map(|d|tokio::time::Instant::now()+d);
-				children.spawn(async move {
-					if let Some(tls) = tls {
-						let until = tokio::time::Instant::now()+tls.handshake_timeout;
-						let until = deadline.map_or(until, |deadline|deadline.min(until));
-						let handshake = tokio::select! {
-							result = tokio::time::timeout_at(until, tls.acceptor.accept(stream)) => result,
-							() = stopping(&mut shutdown) => return,
-						};
-						if let Ok(Ok(stream)) = handshake {connection((stream, peer), permit, app, limits, shutdown, deadline).await;}
-					} else {
-						connection((stream, peer), permit, app, limits, shutdown, deadline).await;
-					}
-				});
+			Some(_) = connections.join_next(), if !connections.is_empty() => continue,
+			accepted = listener.accept() => accepted,
+		};
+		let (stream, peer) = match accepted {
+			Ok(connection) => connection,
+			Err(error) => {
+				after_failed_accept(&error).await;
+				continue;
 			}
-		}
+		};
+		let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
+			drop(stream);
+			tokio::time::sleep(limits.overload_backoff).await;
+			continue;
+		};
+		let timing = Timing {
+			shutdown: shutdown.clone(),
+			deadline: limits.connection_lifetime.map(|time| Instant::now() + time),
+		};
+		let client = (app.clone(), peer);
+		connections.spawn(serve_client(
+			stream,
+			tls.clone(),
+			slot,
+			client,
+			limits,
+			timing,
+		));
 	}
 	drop(listener);
 	if matches!(limits.shutdown, Shutdown::Abort) {
-		children.abort_all();
+		connections.abort_all();
 	}
-	while children.join_next().await.is_some() {}
+	while connections.join_next().await.is_some() {}
 	Ok(())
 }
-async fn connection<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
-	(stream, peer): (I, SocketAddr),
-	permit: OwnedSemaphorePermit,
-	app: Router,
-	limits: Limits,
-	mut shutdown: watch::Receiver<bool>,
-	deadline: Option<tokio::time::Instant>,
-) {
-	let (closed, mut transport_closed) = oneshot::channel();
-	let io = ConnectionIo {
-		io: TokioIo::new(stream),
-		_permit: permit,
-		_closed: closed,
-	};
-	drive_http(io, (app, peer), limits, shutdown.clone(), deadline).await;
-	// The HTTP driver returns after handing off an upgrade. The I/O keeps
-	// its physical slot, and graceful shutdown waits for the upgraded owner.
-	if let Shutdown::Graceful(drain) = limits.shutdown {
-		tokio::select! {
-			_ = &mut transport_closed => {}
-			() = stopping(&mut shutdown) => {
-				let until = tokio::time::Instant::now() + drain;
-				let _ = tokio::time::timeout_at(deadline.map_or(until, |d| d.min(until)), transport_closed).await;
+
+/// What can end a connection before it is done.
+struct Timing {
+	shutdown: watch::Receiver<bool>,
+	/// When [`Limits::connection_lifetime`] is over.
+	deadline: Option<Instant>,
+}
+impl Timing {
+	/// The end of a time that starts now, or the deadline if that is earlier.
+	fn end_of(&self, time: Duration) -> Instant {
+		let end = Instant::now() + time;
+		self.deadline.map_or(end, |deadline| deadline.min(end))
+	}
+
+	/// Waits until the server is told to stop.
+	async fn stopping(&mut self) {
+		while !*self.shutdown.borrow() {
+			if self.shutdown.changed().await.is_err() {
+				break;
 			}
 		}
 	}
 }
 
-async fn drive_http<I: Read + Write + Unpin + Send + 'static>(
-	io: I,
+/// Finishes some work, or drops it at the deadline if there is one.
+async fn before(deadline: Option<Instant>, work: impl Future) {
+	if let Some(deadline) = deadline {
+		let _ = timeout_at(deadline, work).await;
+	} else {
+		work.await;
+	}
+}
+
+async fn serve_client(
+	stream: TcpStream,
+	tls: Option<TlsConfig>,
+	slot: OwnedSemaphorePermit,
+	client: (Router, SocketAddr),
+	limits: Limits,
+	mut timing: Timing,
+) {
+	let Some(tls) = tls else {
+		return serve_stream(stream, slot, client, limits, timing).await;
+	};
+	let until = timing.end_of(tls.handshake_timeout);
+	let handshake = tokio::select! {
+		result = timeout_at(until, tls.acceptor.accept(stream)) => result,
+		() = timing.stopping() => return,
+	};
+	if let Ok(Ok(stream)) = handshake {
+		serve_stream(stream, slot, client, limits, timing).await;
+	}
+}
+
+async fn serve_stream(
+	stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+	slot: OwnedSemaphorePermit,
+	client: (Router, SocketAddr),
+	limits: Limits,
+	mut timing: Timing,
+) {
+	let (closed, mut transport_closed) = oneshot::channel();
+	let io = ConnectionIo {
+		io: TokioIo::new(stream),
+		_slot: slot,
+		_closed: closed,
+	};
+	drive_http(io, client, limits, &mut timing).await;
+	// The HTTP driver returns after handing off an upgrade. The I/O keeps
+	// its physical slot, and graceful shutdown waits for the upgraded owner.
+	if let Shutdown::Graceful(drain) = limits.shutdown {
+		tokio::select! {
+			_ = &mut transport_closed => {}
+			() = timing.stopping() => {
+				let _ = timeout_at(timing.end_of(drain), transport_closed).await;
+			}
+		}
+	}
+}
+
+async fn drive_http(
+	io: impl Read + Write + Unpin + Send + 'static,
 	(app, peer): (Router, SocketAddr),
 	limits: Limits,
-	mut shutdown: watch::Receiver<bool>,
-	deadline: Option<tokio::time::Instant>,
+	timing: &mut Timing,
 ) {
 	let app = hyper_util::service::TowerToHyperService::new(app);
 	let service = service_fn(move |mut request: Request<Incoming>| {
@@ -408,30 +453,21 @@ async fn drive_http<I: Read + Write + Unpin + Send + 'static>(
 	}
 	let connection = builder.serve_connection(io, service).with_upgrades();
 	tokio::pin!(connection);
-	match limits.shutdown {
-		Shutdown::Abort => {
-			if let Some(deadline) = deadline {
-				let _ = tokio::time::timeout_at(deadline, &mut connection).await;
-			} else {
-				let _ = connection.await;
-			}
-		}
-		Shutdown::Graceful(drain) => {
-			tokio::select! {
-				() = async {if let Some(deadline) = deadline{let _ = tokio::time::timeout_at(deadline, &mut connection).await;}else{let _ = (&mut connection).await;}} => {}
-				() = stopping(&mut shutdown) => {
-					connection.as_mut().graceful_shutdown();
-					let until = tokio::time::Instant::now()+drain;
-					let _ = tokio::time::timeout_at(deadline.map_or(until, |deadline|deadline.min(until)), &mut connection).await;
-				}
-			}
+	let Shutdown::Graceful(drain) = limits.shutdown else {
+		return before(timing.deadline, connection).await;
+	};
+	tokio::select! {
+		() = before(timing.deadline, connection.as_mut()) => {}
+		() = timing.stopping() => {
+			connection.as_mut().graceful_shutdown();
+			let _ = timeout_at(timing.end_of(drain), connection).await;
 		}
 	}
 }
 
 struct ConnectionIo<I> {
 	io: TokioIo<I>,
-	_permit: OwnedSemaphorePermit,
+	_slot: OwnedSemaphorePermit,
 	_closed: oneshot::Sender<()>,
 }
 

@@ -56,9 +56,8 @@ fn archive_recovery_is_off_unless_it_is_asked_for() {
 	let parse = |arguments: &[&str]| -> bool {
 		let input = ["galaxy"].iter().chain(arguments);
 		match crate::cli::Cli::try_parse_from(input).unwrap().command {
-			Command::Maintain { fill_gaps, .. }
-			| Command::Handoff { fill_gaps, .. }
-			| Command::FullSync { fill_gaps } => fill_gaps,
+			Command::Maintain(args) => args.fill_gaps,
+			Command::Handoff { fill_gaps, .. } | Command::FullSync { fill_gaps } => fill_gaps,
 			_ => unreachable!("only commands that run maintenance"),
 		}
 	};

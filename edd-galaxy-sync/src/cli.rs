@@ -1,6 +1,11 @@
 mod catch_up;
+mod cleanup;
+mod configure_budget;
 mod discover_archives;
+mod fill_gaps;
+mod inspect;
 mod listen;
+mod maintain;
 mod preflight;
 mod reconcile;
 mod size_sample;
@@ -8,31 +13,29 @@ mod status;
 mod worker;
 
 use crate::{
-	artifact_kind::ArtifactKind,
 	budget, coverage,
 	database::{self, import_progress, schema},
 	download::{self, Artifact},
-	encoding::Encoding,
-	explorer_tiles, gaps,
+	explorer_tiles, full_sync,
 	guard::ResourceGuard,
 	import, import_hold, init,
 	interrupt::{
 		ImportInterrupted, check_import_interrupt, import_interrupted, import_signals,
 		interruptible_blocking,
 	},
-	maintenance, performance,
+	performance,
 	refusal::retry_rejected,
 	replay, reporting,
 	scope::{self, configure_scope},
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
-use edd_eddn::{
-	retention, spool,
-	storage::{atomic, load},
-};
+use edd_eddn::{spool, storage::load};
 use serde_json::json;
-use std::{path::PathBuf, time::Duration};
+use std::{
+	path::{Path, PathBuf},
+	time::Duration,
+};
 
 #[derive(Parser)]
 #[command(
@@ -75,6 +78,42 @@ pub(super) struct Cli {
 }
 
 impl Cli {
+	/// What the options before the command say about disks and about reports of progress.
+	///
+	/// `dispatch` asks for it even if the command does not use it, so that a wrong option is
+	/// always an error. Only `listen` ignores the options about reports.
+	fn guard(&self) -> Result<ResourceGuard> {
+		Ok(ResourceGuard {
+			root: self.root.clone(),
+			database_volume: self.database_volume.clone(),
+			reserve: self
+				.disk_reserve_bytes
+				.unwrap_or_else(|| self.command.default_disk_reserve()),
+			reporting: self.reporting()?,
+			fence: None,
+			hosted: false,
+		})
+	}
+
+	fn reporting(&self) -> Result<reporting::Config> {
+		if matches!(self.command, Command::Listen(_)) {
+			// Capture imports nothing. A mistake in these options must not stop it.
+			return Ok(reporting::Config::default());
+		}
+		let coverage_detail = self.coverage_detail()?;
+		let database_volume_path = self
+			.database_volume_path
+			.clone()
+			.or_else(|| {
+				edd_config::environment("EDDINGTON_GALAXY_DATABASE_VOLUME_PATH").map(PathBuf::from)
+			})
+			.or_else(|| self.database_volume.clone());
+		Ok(reporting::Config::new(
+			database_volume_path,
+			coverage_detail,
+		))
+	}
+
 	fn coverage_detail(&self) -> Result<Option<coverage::Detail>> {
 		// Clap counts the values of each occurrence, and collects those of all.
 		let values = self.coverage_detail.as_deref().map(<[f64; 3]>::try_from);
@@ -129,28 +168,7 @@ pub(super) enum Command {
 	/// Build, publish and remove the tiles of the galaxy map on the dashboard.
 	ExplorerTiles(explorer_tiles::Args),
 	/// Limit the disk space that the root and the galaxy tables may use together.
-	ConfigureBudget {
-		/// Manifest of a compressed full dump, as written by `inspect`.
-		#[arg(long)]
-		manifest: PathBuf,
-		/// Further file or directory whose size counts, such as other sources or the WAL of
-		/// PostgreSQL; repeatable. Leave out its table files, which are counted already.
-		#[arg(long)]
-		include_path: Vec<PathBuf>,
-		/// Bytes to keep unused below the ceiling.
-		#[arg(long, default_value_t = 21_474_836_480)]
-		margin_bytes: u64,
-		/// A full dump that is still being downloaded. The bytes that it lacks count as used.
-		#[arg(long)]
-		source_path: Option<PathBuf>,
-		/// Most bytes that all of it may use together (default 236990713146).
-		#[arg(long, conflicts_with = "disk_floor_only")]
-		ceiling_bytes: Option<u64>,
-		/// Set no ceiling, and only keep --disk-reserve-bytes free on the volumes of the root
-		/// and the database. Needs --database-volume.
-		#[arg(long)]
-		disk_floor_only: bool,
-	},
+	ConfigureBudget(configure_budget::Args),
 	/// Print how much disk space the database tables and the files of the root use.
 	StorageReport,
 
@@ -185,70 +203,7 @@ pub(super) enum Command {
 	ImportHold(import_hold::Command),
 	/// Keep the galaxy database current: import new Spansh dumps at an interval and merge the
 	/// captured EDDN messages. Runs until it is stopped. Capture needs `listen` beside it.
-	Maintain {
-		/// Address of the dump of the whole galaxy. Used only with --allow-full.
-		#[arg(long, default_value = "https://downloads.spansh.co.uk/galaxy.json.gz")]
-		full_url: String,
-		/// Address of the dump with the changes of one day.
-		#[arg(
-			long,
-			default_value = "https://downloads.spansh.co.uk/galaxy_1day.json.gz"
-		)]
-		day_url: String,
-		/// Address of the dump with the changes of 7 days.
-		#[arg(
-			long,
-			default_value = "https://downloads.spansh.co.uk/galaxy_7days.json.gz"
-		)]
-		week_url: String,
-		/// Address of the dump with the changes of 30 days.
-		#[arg(
-			long,
-			default_value = "https://downloads.spansh.co.uk/galaxy_1month.json.gz"
-		)]
-		month_url: String,
-		/// Seconds from the end of one look for new dumps to the next, from 3600 to 604800.
-		#[arg(long, default_value_t = 21600)]
-		interval_seconds: u64,
-		/// Free bytes that a download leaves on the volume of the root.
-		#[arg(long, default_value_t = 10737418240)]
-		reserve_bytes: u64,
-		/// Longest record of a dump to accept, in bytes, up to 256 MiB. One record is one
-		/// system.
-		#[arg(long, default_value_t = 16_777_216)]
-		max_record_bytes: usize,
-		/// Allow the download of the whole galaxy if no rolling dump continues what is
-		/// already imported.
-		#[arg(long)]
-		allow_full: bool,
-		/// Start an empty database with the dump of a month. Systems that did not change in
-		/// that month are missing at first.
-		#[arg(long, value_enum, conflicts_with = "allow_full")]
-		bootstrap: Option<Bootstrap>,
-		/// Go on with the dump of a month after a gap that no rolling dump covers, and accept
-		/// the gap. Needs --once.
-		#[arg(long, value_enum, conflicts_with_all = ["bootstrap", "allow_full"], requires = "once")]
-		rebootstrap: Option<Bootstrap>,
-		/// How many imported dumps to keep on disk of each kind: day, week and month. At
-		/// least 1.
-		#[arg(
-			long,
-			default_value_t = 1,
-			value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
-		)]
-		retain_completed_per_tier: usize,
-		/// After each dump cycle, fill recorded capture gaps from the public EDDN
-		/// archives, one importable UTC day at a time. Off by default.
-		#[arg(long)]
-		fill_gaps: bool,
-		/// Accept addresses on this computer without encryption, for tests.
-		#[arg(long, hide = true)]
-		allow_loopback_http: bool,
-		/// Look for dumps and merge the waiting messages once, then end. A failure ends with
-		/// an error.
-		#[arg(long)]
-		once: bool,
-	},
+	Maintain(maintain::Args),
 	/// Count the systems, bodies and stations in a small sample of a dump, and measure its
 	/// records.
 	SizeSample(size_sample::Args),
@@ -262,28 +217,7 @@ pub(super) enum Command {
 	},
 	/// Ask a server for the size and version of a file, and write a manifest that pins both.
 	/// The file itself is not downloaded. `download` and `import` need the manifest.
-	Inspect {
-		/// Address of the file. It has to begin with https.
-		#[arg(long)]
-		url: String,
-		/// What the file holds.
-		#[arg(long)]
-		kind: ArtifactKind,
-		/// How the file is compressed.
-		#[arg(long, default_value = "gzip")]
-		encoding: Encoding,
-		/// Start of the time that the file covers, such as 2026-01-02T00:00:00Z. For a day,
-		/// week or month dump, it is computed from the end instead.
-		#[arg(long)]
-		coverage_start: chrono::DateTime<chrono::Utc>,
-		/// End of the time that the file covers, such as 2026-01-03T00:00:00Z. For a dump, the
-		/// server's time of the last change is used instead.
-		#[arg(long)]
-		coverage_end: chrono::DateTime<chrono::Utc>,
-		/// Where to write the manifest. The file must not exist yet.
-		#[arg(long)]
-		output: PathBuf,
-	},
+	Inspect(inspect::Args),
 	/// Print the state of the root: the spool, the imports and what the dumps cover. With a
 	/// database, also its state.
 	Status(status::Args),
@@ -319,38 +253,12 @@ pub(super) enum Command {
 	/// Import a list of daily EDDN archives, once. Capture has to run on the same root.
 	CatchUp(catch_up::Args),
 	/// Import the daily EDDN archives of days on which capture missed messages.
-	FillGaps {
-		/// Most UTC days to import in this run.
-		#[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u8).range(1..=31))]
-		max_days: u8,
-		/// Earliest UTC archive day to consider in this run.
-		#[arg(long)]
-		from: Option<chrono::NaiveDate>,
-		/// Free bytes that a download leaves on the volume of the root.
-		#[arg(long, default_value_t = 10_737_418_240)]
-		reserve_bytes: u64,
-		/// Longest message to accept, in bytes, up to 256 MiB.
-		#[arg(long, default_value_t = 16_777_216)]
-		max_record_bytes: usize,
-	},
+	FillGaps(fill_gaps::Args),
 	/// Delete handled messages from the capture spool; a dry run unless `--apply`.
 	///
 	/// Messages whose outcome is held for replay (unsupported, deferred or
 	/// rejected) or not recorded are reported and kept.
-	Cleanup {
-		/// Minimum message age; newer acknowledged messages are never deleted.
-		#[arg(long, default_value_t = 86400)]
-		older_than_seconds: u64,
-		/// Delete the messages. Without it they are only counted.
-		#[arg(long)]
-		apply: bool,
-		/// Most messages deleted in one run. Kept messages do not count.
-		#[arg(long, default_value_t = 1000)]
-		limit: usize,
-		/// Also delete held messages, giving up their replay.
-		#[arg(long)]
-		discard_held: bool,
-	},
+	Cleanup(cleanup::Args),
 	/// Merge messages of the spool again that the worker has already tried; a dry run unless
 	/// `--apply`.
 	///
@@ -402,10 +310,6 @@ pub(super) enum PerformanceCommand {
 		window_seconds: u64,
 	},
 }
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub(super) enum Bootstrap {
-	Month,
-}
 
 /// Runs the galaxy sync command-line application.
 /// `input` is the whole command line, including the program name.
@@ -442,12 +346,12 @@ impl Command {
 			Self::Worker(_) => "edd-eddn-worker",
 			Self::Listen(_) => "edd-eddn-listen",
 			Self::RetryRejected { .. } => "edd-eddn-retry",
-			Self::Maintain { .. } | Self::Handoff { .. } | Self::FullSync { .. } => {
+			Self::Maintain(_) | Self::Handoff { .. } | Self::FullSync { .. } => {
 				"edd-spansh-maintain"
 			}
 			Self::Import { .. } | Self::Reconcile(_) => "edd-spansh-import",
 			Self::CatchUp(_) => "edd-archive-catch-up",
-			Self::FillGaps { .. } => "edd-archive-fill-gaps",
+			Self::FillGaps(_) => "edd-archive-fill-gaps",
 			Self::ExplorerTiles(_) => "edd-explorer-tiles",
 			Self::Replay(_) => "edd-eddn-replay",
 			Self::Migrate { .. } => "edd-galaxy-migrate",
@@ -457,355 +361,266 @@ impl Command {
 			// These do not connect today.
 			Self::Init
 			| Self::ImportHold(_)
-			| Self::ConfigureBudget { .. }
+			| Self::ConfigureBudget(_)
 			| Self::ConfigureScope { .. }
 			| Self::Verify { .. }
 			| Self::Adopt { .. }
 			| Self::DiscoverArchives(_)
 			| Self::SizeSample(_)
-			| Self::Inspect { .. }
+			| Self::Inspect(_)
 			| Self::Download { .. }
-			| Self::Cleanup { .. } => "edd-galaxy-sync",
+			| Self::Cleanup(_) => "edd-galaxy-sync",
+		}
+	}
+
+	/// The free bytes to leave on the disks if `--disk-reserve-bytes` is not given.
+	fn default_disk_reserve(&self) -> u64 {
+		match self {
+			// These load the whole galaxy, or finish loading it.
+			Self::FullSync { .. } | Self::Handoff { .. } => 50 << 30,
+			_ => 10 << 30,
+		}
+	}
+
+	/// Whether the command can start only if the root already has a spool.
+	///
+	/// `init` and `full-sync` create it, and `import-progress` and `performance` use only
+	/// the database. The other exceptions look for it themselves: `listen` and `worker`
+	/// because they look again if storage refuses at first.
+	fn needs_spool(&self) -> bool {
+		!matches!(
+			self,
+			Self::Init
+				| Self::FullSync { .. }
+				| Self::ImportProgress(_)
+				| Self::Performance(_)
+				| Self::Handoff { .. }
+				| Self::Listen(_)
+				| Self::Worker(_)
+		)
+	}
+}
+
+/// Reads the command line, checks what the command needs, and runs it.
+///
+/// The order of the checks decides which error is shown if several things are wrong.
+async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let matches = Cli::command().get_matches_from(input);
+	let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+	edd_pg_session::set_default_application_name(cli.command.component());
+	let guard = cli.guard()?;
+	ensure!(
+		!cli.command.needs_spool() || spool::exists(&cli.root)?,
+		"there is no EDDN spool in {}; run `eddington galaxy init` for this root first",
+		cli.root.display()
+	);
+
+	let root = cli.root.as_path();
+	let url = cli.database_url.as_deref();
+	match cli.command {
+		// Set up
+		Command::Init => initialize(root),
+		Command::Migrate { dashboard_login } => migrate(url, dashboard_login.as_deref()).await,
+		Command::ConfigureScope { .. } => collect_whole_galaxy(root),
+		Command::ConfigureBudget(args) => {
+			configure_budget::run(args, cli.disk_reserve_bytes, &guard)
+		}
+		Command::FullSync { fill_gaps } => {
+			Box::pin(full_sync::run(guard, cli.database_url, fill_gaps)).await
+		}
+		Command::Handoff {
+			verified_batches,
+			once,
+			fill_gaps,
+		} => {
+			Box::pin(full_sync::handoff(
+				guard,
+				cli.database_url,
+				verified_batches,
+				once,
+				fill_gaps,
+			))
+			.await
+		}
+
+		// Keep the galaxy current
+		Command::Maintain(args) => maintain::run(args, cli.root, cli.database_url, guard).await,
+		Command::ImportHold(command) => import_hold::run(root, command),
+		Command::Listen(args) => {
+			let config_file = cli.config.as_deref();
+			listen::run(
+				args,
+				&matches,
+				cli.root,
+				cli.database_url,
+				config_file,
+				cli.no_config,
+			)
+			.await
+		}
+		Command::Worker(args) => worker::run(&args, root, url, &guard).await,
+		Command::Replay(options) => replay_messages(root, url, &options, &guard).await,
+		Command::RetryRejected { max_record_bytes } => {
+			retry_rejected(root, url, max_record_bytes, &guard).await
+		}
+		Command::Cleanup(args) => cleanup::run(&args, root),
+
+		// Single files
+		Command::Inspect(args) => inspect::run(args).await,
+		Command::Download {
+			manifest,
+			reserve_bytes,
+		} => download_file(root, &manifest, reserve_bytes).await,
+		Command::Adopt { manifest, input } => adopt_file(cli.root, &manifest, input).await,
+		Command::Verify { manifest } => verify_file(cli.root, &manifest).await,
+		Command::Import {
+			manifest,
+			max_record_bytes,
+		} => import_file(root, url, &manifest, max_record_bytes, &guard).await,
+		Command::SizeSample(args) => size_sample::run(&args),
+
+		// Lists of files
+		Command::Reconcile(args) => reconcile::run(&args, root, url, &guard).await,
+		Command::DiscoverArchives(args) => discover_archives::run(&args).await,
+		Command::CatchUp(args) => catch_up::run(&args, root, url, &guard).await,
+		Command::FillGaps(args) => fill_gaps::run(&args, url, &guard).await,
+
+		// Reports and the dashboard
+		Command::Status(args) => status::run(&args, root, url).await,
+		Command::Preflight(args) => preflight::run(&args, root, url).await,
+		Command::StorageReport => report_storage(root, url).await,
+		Command::ExplorerTiles(args) => explorer_tiles::run(&args, root, url, &guard).await,
+		Command::ImportProgress(ImportProgressCommand::Prune {
+			samples,
+			limit,
+			apply,
+		}) => prune_import_progress(url, samples, limit, apply).await,
+		Command::Performance(PerformanceCommand::Report(options)) => {
+			report_performance(url, &options).await
+		}
+		Command::Performance(PerformanceCommand::Collect { window_seconds }) => {
+			collect_performance(url, Duration::from_secs(window_seconds)).await
 		}
 	}
 }
 
-#[expect(
-	clippy::too_many_lines,
-	reason = "the command dispatch keeps each CLI arm with its startup and exit ordering"
-)]
-async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
-	let matches = Cli::command().get_matches_from(input);
-	let c = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
-	edd_pg_session::set_default_application_name(c.command.component());
-	if let Command::Listen(args) = c.command {
-		let config_file = c.config.as_deref();
-		return listen::run(
-			args,
-			&matches,
-			c.root,
-			c.database_url,
-			config_file,
-			c.no_config,
-		)
-		.await;
-	}
-	let coverage_detail = c.coverage_detail()?;
-	let report_config = reporting::Config::new(
-		c.database_volume_path
-			.clone()
-			.or_else(|| {
-				edd_config::environment("EDDINGTON_GALAXY_DATABASE_VOLUME_PATH").map(PathBuf::from)
-			})
-			.or_else(|| c.database_volume.clone()),
-		coverage_detail,
-	);
-	if let Command::ImportProgress(ImportProgressCommand::Prune {
-		samples,
-		limit,
-		apply,
-	}) = c.command
-	{
-		// Telemetry maintenance needs only the database, not a spool root.
-		let report = import_progress::prune(
-			&mut database::connect(c.database_url.as_deref()).await?,
-			samples,
-			limit,
-			apply,
-		)
-		.await?;
-		println!("{report}");
-		return Ok(());
-	}
-	if let Command::Performance(command) = &c.command {
-		// Like telemetry maintenance, this needs only the database.
-		match command {
-			PerformanceCommand::Report(options) => {
-				let mut db = database::connect(c.database_url.as_deref()).await?;
-				performance::report::run(&mut db, options).await?;
-			}
-			PerformanceCommand::Collect { window_seconds } => {
-				let window = Duration::from_secs(*window_seconds);
-				let summary = tokio::select! {
-					signal = import_signals()? => {
-						signal?;
-						return Err(ImportInterrupted.into());
-					}
-					summary = performance::collect(c.database_url.as_deref(), window) => summary?,
-				};
-				println!("{summary}");
-			}
-		}
-		return Ok(());
-	}
-	let guard = ResourceGuard {
-		root: c.root.clone(),
-		database_volume: c.database_volume.clone(),
-		reserve: c.disk_reserve_bytes.unwrap_or(10_737_418_240),
-		reporting: report_config,
-		fence: None,
-		hosted: false,
-	};
-	if let Command::FullSync { fill_gaps } = c.command {
-		let mut guard = guard;
-		guard.reserve = c.disk_reserve_bytes.unwrap_or(50 << 30);
-		return Box::pin(crate::full_sync::run(guard, c.database_url, fill_gaps)).await;
-	}
-	if let Command::Handoff {
-		verified_batches,
-		once,
-		fill_gaps,
-	} = c.command
-	{
-		let mut guard = guard;
-		guard.reserve = c.disk_reserve_bytes.unwrap_or(50 << 30);
-		return Box::pin(crate::full_sync::handoff(
-			guard,
-			c.database_url,
-			verified_batches,
-			once,
-			fill_gaps,
-		))
-		.await;
-	}
-	if matches!(c.command, Command::Init) {
-		init(&c.root)?;
-		println!("Initialized {}", c.root.display());
-		return Ok(());
-	}
-	// The worker looks for itself, and again if storage refuses at first.
-	ensure!(
-		matches!(c.command, Command::Worker(_)) || spool::exists(&c.root)?,
-		"there is no EDDN spool in {}; run `eddington galaxy init` for this root first",
-		c.root.display()
-	);
-	match c.command {
-		Command::Init
-		| Command::ImportProgress(_)
-		| Command::Performance(_)
-		| Command::Listen(_)
-		| Command::Handoff { .. }
-		| Command::FullSync { .. } => {}
-		Command::ImportHold(command) => import_hold::run(&c.root, command)?,
-		Command::ConfigureBudget {
-			manifest,
-			include_path,
-			margin_bytes,
-			source_path,
-			ceiling_bytes,
-			disk_floor_only,
-		} => {
-			let limit =
-				guard.storage_limit(ceiling_bytes, disk_floor_only, c.disk_reserve_bytes)?;
-			let a: Artifact = load(&manifest)?;
-			budget::configure(&c.root, &a, include_path, margin_bytes, source_path, limit)?;
-		}
-		Command::StorageReport => {
-			let scope = scope::Scope::load_optional(&c.root)?;
-			let mut report = budget::report(&c.root, c.database_url.as_deref()).await?;
-			report["scoped"] = json!(scope.is_some());
-			println!("{report}");
-		}
+fn initialize(root: &Path) -> Result<()> {
+	init(root)?;
+	println!("Initialized {}", root.display());
+	Ok(())
+}
 
-		Command::Inspect {
-			url,
-			kind,
-			encoding,
-			coverage_start,
-			coverage_end,
-			output,
-		} => {
-			ensure!(
-				!output.exists(),
-				"{} already exists; choose another --output",
-				output.display()
-			);
-			let a = download::discover(Artifact {
-				url,
-				kind,
-				encoding,
-				coverage_start,
-				coverage_end,
-				bytes: 1,
-				etag: "\"probe\"".into(),
-				sha256: None,
-			})
-			.await?;
-			atomic(&output, &a)?;
-			println!("{}", serde_json::to_string_pretty(&a)?);
-		}
-		Command::RetryRejected { max_record_bytes } => {
-			retry_rejected(&c.root, c.database_url.as_deref(), max_record_bytes, &guard).await?;
-		}
-		Command::SizeSample(args) => size_sample::run(&args)?,
-		Command::Maintain {
-			full_url,
-			day_url,
-			week_url,
-			month_url,
-			interval_seconds,
-			reserve_bytes,
-			max_record_bytes,
-			allow_full,
-			bootstrap,
-			rebootstrap,
-			retain_completed_per_tier,
-			fill_gaps,
-			allow_loopback_http,
-			once,
-		} => {
-			maintenance::run(
-				maintenance::Config::cli(
-					maintenance::Settings {
-						root: c.root,
-						full_url,
-						day_url,
-						week_url,
-						month_url,
-						interval_seconds,
-						reserve_bytes,
-						max_record_bytes,
-						allow_full,
-						bootstrap_month: bootstrap.is_some(),
-						fill_gaps,
-						allow_loopback_http,
-						retain_completed_per_tier,
-					},
-					c.database_url,
-					guard,
-					once,
-					rebootstrap.is_some(),
-				),
-				import_signals()?,
-			)
-			.await?;
-		}
-		Command::DiscoverArchives(args) => discover_archives::run(&args).await?,
-		Command::ConfigureScope { .. } => {
-			let scope = configure_scope(&c.root)?;
-			println!("{}", json!({"scope":scope,"scope_hash":scope.intake()}));
-		}
-		Command::Verify { manifest } => {
-			let a: Artifact = load(&manifest)?;
-			let id = a.id();
-			interruptible_blocking(import_signals()?, move |stop| {
-				download::verified_with_check(&c.root, &a, true, || check_import_interrupt(stop))
-			})
-			.await?;
-			println!("Verified {id}");
-		}
-		Command::Adopt { manifest, input } => {
-			let a: Artifact = load(&manifest)?;
-			let path = interruptible_blocking(import_signals()?, move |stop| {
-				download::adopt_with_check(&c.root, &a, &input, || check_import_interrupt(stop))
-			})
-			.await?;
-			println!("{}", path.display());
-		}
-		Command::ExplorerTiles(args) => {
-			explorer_tiles::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
-		}
-		Command::Migrate { dashboard_login } => {
-			let mut db = database::connect(c.database_url.as_deref()).await?;
-			schema::migrate(&mut db).await?;
-			if let Some(login) = dashboard_login {
-				edd_galaxy::grant_dashboard(&mut db, &login).await?;
-			}
-		}
-		Command::Status(args) => status::run(&args, &c.root, c.database_url.as_deref()).await?,
-		Command::Preflight(args) => {
-			preflight::run(&args, &c.root, c.database_url.as_deref()).await?;
-		}
-		Command::Worker(args) => {
-			worker::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
-		}
-		Command::Download {
-			manifest,
-			reserve_bytes,
-		} => {
-			let a = load(&manifest)?;
-			println!(
-				"{}",
-				download::fetch(&c.root, &a, reserve_bytes, false, import_signals()?)
-					.await?
-					.display()
-			);
-		}
-		Command::Import {
-			manifest,
-			max_record_bytes,
-		} => {
-			import::run(
-				&c.root,
-				c.database_url.as_deref(),
-				&load(&manifest)?,
-				max_record_bytes,
-				&guard,
-			)
-			.await?;
-		}
-		Command::Reconcile(args) => {
-			reconcile::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
-		}
-		Command::CatchUp(args) => {
-			catch_up::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
-		}
-		Command::FillGaps {
-			max_days,
-			from,
-			reserve_bytes,
-			max_record_bytes,
-		} => {
-			gaps::fill(
-				&guard,
-				c.database_url.as_deref(),
-				gaps::FillOptions {
-					now: chrono::Utc::now(),
-					max_days,
-					from,
-					after: None,
-					reserve_bytes,
-					max_record_bytes,
-				},
-			)
-			.await?;
-		}
-		Command::Cleanup {
-			apply,
-			limit,
-			older_than_seconds,
-			discard_held,
-		} => {
-			ensure!(
-				(1..=100_000).contains(&limit),
-				"--limit must be from 1 to 100000"
-			);
-			let report = retention::cleanup(
-				&c.root,
-				&retention::Cleanup {
-					older_than_seconds,
-					limit,
-					apply,
-					discard_held,
-				},
-			)?;
-			println!("{}", serde_json::to_string(&report)?);
-		}
-		Command::Replay(options) => {
-			let summary = Box::pin(replay::run(
-				&c.root,
-				c.database_url.as_deref(),
-				&options,
-				&guard,
-				import_signals()?,
-			))
-			.await?;
-			println!("{}", summary.report());
-			if summary.interrupted {
-				return Err(ImportInterrupted.into());
-			}
-		}
+/// Brings the schemas up to date. `dashboard_login` may then also serve the dashboard.
+async fn migrate(database_url: Option<&str>, dashboard_login: Option<&str>) -> Result<()> {
+	let mut db = database::connect(database_url).await?;
+	schema::migrate(&mut db).await?;
+	if let Some(login) = dashboard_login {
+		edd_galaxy::grant_dashboard(&mut db, login).await?;
 	}
+	Ok(())
+}
+
+fn collect_whole_galaxy(root: &Path) -> Result<()> {
+	let scope = configure_scope(root)?;
+	println!("{}", json!({"scope":scope,"scope_hash":scope.intake()}));
+	Ok(())
+}
+
+async fn replay_messages(
+	root: &Path,
+	database_url: Option<&str>,
+	options: &replay::Options,
+	guard: &ResourceGuard,
+) -> Result<()> {
+	let shutdown = import_signals()?;
+	let summary = Box::pin(replay::run(root, database_url, options, guard, shutdown)).await?;
+	// It says where to go on, so an interrupted run prints it too.
+	println!("{}", summary.report());
+	if summary.interrupted {
+		return Err(ImportInterrupted.into());
+	}
+	Ok(())
+}
+
+async fn download_file(root: &Path, manifest: &Path, reserve_bytes: u64) -> Result<()> {
+	let artifact = load(manifest)?;
+	let path = download::fetch(root, &artifact, reserve_bytes, false, import_signals()?).await?;
+	println!("{}", path.display());
+	Ok(())
+}
+
+async fn adopt_file(root: PathBuf, manifest: &Path, input: PathBuf) -> Result<()> {
+	let artifact: Artifact = load(manifest)?;
+	let path = interruptible_blocking(import_signals()?, move |stop| {
+		download::adopt_with_check(&root, &artifact, &input, || check_import_interrupt(stop))
+	})
+	.await?;
+	println!("{}", path.display());
+	Ok(())
+}
+
+/// Reads the whole file again, even if an earlier check of it is on record.
+async fn verify_file(root: PathBuf, manifest: &Path) -> Result<()> {
+	let artifact: Artifact = load(manifest)?;
+	let id = artifact.id();
+	interruptible_blocking(import_signals()?, move |stop| {
+		download::verified_with_check(&root, &artifact, true, || check_import_interrupt(stop))
+	})
+	.await?;
+	println!("Verified {id}");
+	Ok(())
+}
+
+async fn import_file(
+	root: &Path,
+	database_url: Option<&str>,
+	manifest: &Path,
+	max_record_bytes: usize,
+	guard: &ResourceGuard,
+) -> Result<()> {
+	let artifact = load(manifest)?;
+	import::run(root, database_url, &artifact, max_record_bytes, guard).await?;
+	Ok(())
+}
+
+async fn report_storage(root: &Path, database_url: Option<&str>) -> Result<()> {
+	let scope = scope::Scope::load_optional(root)?;
+	let mut report = budget::report(root, database_url).await?;
+	report["scoped"] = json!(scope.is_some());
+	println!("{report}");
+	Ok(())
+}
+
+async fn prune_import_progress(
+	database_url: Option<&str>,
+	samples: i32,
+	limit: i64,
+	apply: bool,
+) -> Result<()> {
+	let mut db = database::connect(database_url).await?;
+	let report = import_progress::prune(&mut db, samples, limit, apply).await?;
+	println!("{report}");
+	Ok(())
+}
+
+async fn report_performance(
+	database_url: Option<&str>,
+	options: &performance::report::Options,
+) -> Result<()> {
+	let mut db = database::connect(database_url).await?;
+	performance::report::run(&mut db, options).await
+}
+
+/// Measures for the time of `window`. A signal ends it without a result.
+async fn collect_performance(database_url: Option<&str>, window: Duration) -> Result<()> {
+	let summary = tokio::select! {
+		signal = import_signals()? => {
+			signal?;
+			return Err(ImportInterrupted.into());
+		}
+		summary = performance::collect(database_url, window) => summary?,
+	};
+	println!("{summary}");
 	Ok(())
 }
 
@@ -825,6 +640,23 @@ mod tests {
 		assert_eq!((detail.x, detail.z, detail.half_extent_ly), (-1., 2., 3.));
 		let error = parse(2)?.coverage_detail().unwrap_err();
 		assert!(error.to_string().contains("only once"));
+		Ok(())
+	}
+
+	#[test]
+	fn only_loading_the_whole_galaxy_keeps_more_of_the_disk_free() -> Result<()> {
+		let reserve = |arguments: &[&str]| -> Result<u64> {
+			let cli = Cli::try_parse_from([&["sync"], arguments].concat())?;
+			Ok(cli.guard()?.reserve)
+		};
+		let handoff = ["handoff", "--verified-batches", "1"];
+		assert_eq!(reserve(&["full-sync"])?, 53_687_091_200);
+		assert_eq!(reserve(&handoff)?, 53_687_091_200);
+		assert_eq!(reserve(&["maintain"])?, 10_737_418_240);
+		assert_eq!(reserve(&["worker"])?, 10_737_418_240);
+		let given = ["--disk-reserve-bytes", "7"];
+		assert_eq!(reserve(&[&given[..], &handoff].concat())?, 7);
+		assert_eq!(reserve(&[&given[..], &["maintain"]].concat())?, 7);
 		Ok(())
 	}
 

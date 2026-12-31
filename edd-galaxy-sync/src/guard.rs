@@ -113,10 +113,7 @@ mod tests {
 		let cli = Cli::try_parse_from(args)?;
 		assert!(matches!(
 			cli.command,
-			Command::ConfigureBudget {
-				disk_floor_only: true,
-				..
-			}
+			Command::ConfigureBudget(args) if args.disk_floor_only
 		));
 		assert_eq!(cli.disk_reserve_bytes, Some(50 * 1024 * 1024 * 1024));
 		assert!(

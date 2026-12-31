@@ -236,7 +236,7 @@
 //! | How settings are read | `edd-config` |
 //! | What several programs share | `edd-domain` for terms, `edd-http`, `edd-reader-client`, `edd-pg-session`, `edd-files`, `edd-controller` for technical tasks |
 //! | The material catalog | `edd-catalog`, whose page names the others |
-//! | The checks and tests | `edd-api-review`, `edd-test-support` |
+//! | The checks and tests | `edd-api-review`, `edd-readability`, `edd-test-support` |
 //!
 //! `docs/AGENT-CONTEXT.md` has a longer list, by subject.
 //!

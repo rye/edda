@@ -105,6 +105,8 @@ def database_module(crate):
     print(f'{crate} uses sqlx only in its database module.', flush=True)
 
 def clippy():
+    # `cargo fmt --check` says nothing about statements that rustfmt gave up on.
+    run('cargo', 'run', '--locked', '--offline', '-p', 'edd-readability', '--', '--unformatted')
     run('cargo', 'clippy', '--workspace', '--all-targets', '--offline', '--', '-D', 'warnings')
     # The exporter of the stances wire contract, which no default feature builds.
     run('cargo', 'clippy', '-p', 'edd-accounts', '--all-targets', '--features', 'schemars',

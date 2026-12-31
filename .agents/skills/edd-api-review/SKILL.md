@@ -151,6 +151,9 @@ toolchain, features, target, policy, commands and limits. Tell apart what you
 verified, what you infer and what you propose. If coverage is incomplete, state
 which items or checks remain.
 
+This review is about what callers see. If the body of a function was hard to follow, name
+it in one line for a separate task. For Eddington, that is the `edd-readability` skill.
+
 Stop after the requested review: do not apply edits, change lint policy, file
 issues, open PRs, deploy or start services without separate authorization. When a
 change is authorized, make one recommendation at a time with its callers, then
